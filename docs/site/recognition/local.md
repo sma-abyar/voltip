@@ -134,3 +134,9 @@ voltip-desktop --list-compute
 ```
 
 See [Command line](/reference/cli) for every option.
+
+## Persian voice typing in this fork
+
+<StatusTag status="building" />
+
+The Windows fork adds TinyASR Persian / English and Shenava Rizeh v1.5 and v1.6 to the existing model library. Download a model, select it under This device, and choose Live insertion to insert finalized segments while speaking. Partial words appear in the overlay. Turn off AI polish to use recognition without a language model service. These additions have not been released upstream.

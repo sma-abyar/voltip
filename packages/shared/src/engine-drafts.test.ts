@@ -441,8 +441,9 @@ describe("engine drafts (provider cards, desktop and phone)", () => {
       "yue",
       "ja",
       "ko",
+      "fa",
     ]);
-    expect(languageOptions().length).toBe(6);
+    expect(languageOptions().length).toBe(7);
   });
 });
 

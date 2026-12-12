@@ -87,6 +87,10 @@ allow = [
 
 # The workspace's own crates (`publish = false` in Cargo.toml) carry the project's licence; the
 # allow-list above is for third-party code.
+[[licenses.exceptions]]
+name = "tinyasr"
+allow = ["GPL-3.0-or-later"]
+
 [licenses.private]
 ignore = true
 

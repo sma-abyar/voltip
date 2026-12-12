@@ -25,6 +25,8 @@ pub const VAD_MODEL_ID: &str = "silero-vad";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Engine {
+    /// Native CPU TinyASR Zipformer over TZF and Silero VAD v5/v6.
+    TinyAsr,
     /// transcribe.cpp (ggml) over a Qwen3-ASR GGUF: whole-utterance, 30 languages auto-detected,
     /// punctuation built in. No streaming and no language hint (upstream, verified 2026-09-25).
     TranscribeCpp,
@@ -43,6 +45,7 @@ impl Engine {
     /// Wire name (`ModelState.engine`).
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::TinyAsr => "tiny_asr",
             Self::TranscribeCpp => "transcribe_cpp",
             Self::SenseVoice => "sense_voice",
             Self::Paraformer => "paraformer",
@@ -377,6 +380,63 @@ pub const CATALOGUE: &[ModelEntry] = &[
         markup: Markup::MedAsr,
     },
     ModelEntry {
+        id: "tinyasr-en-fa",
+        name: "TinyASR Persian / English",
+        engine: Engine::TinyAsr,
+        tier: Tier::Light,
+        capabilities: &[Capability::Offline, Capability::Streaming],
+        languages: &["fa", "en"],
+        description: "TinyASR Persian / English: offline Persian and English recognition on CPU with live finalized segments.",
+        recommended: false,
+        repo: "dkaraush/tinyasr",
+        package: None,
+        files: &[
+            ModelFile { name: "en-fa.tzf.gz", size: 30111631, sha256: "026ec5da9f9eede7619f2c18e1fe2766a389dd6368f998572d2edc7cb9e36411" },
+            ModelFile { name: "silero_vad.onnx.gz", size: 1936861, sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13" },
+        ],
+        max_piece: Duration::from_secs(30),
+        terms: None,
+        markup: Markup::None,
+    },
+    ModelEntry {
+        id: "shenava-rizeh-v1.5",
+        name: "Shenava Rizeh v1.5",
+        engine: Engine::TinyAsr,
+        tier: Tier::Light,
+        capabilities: &[Capability::Offline, Capability::Streaming],
+        languages: &["fa", "en"],
+        description: "Shenava Rizeh v1.5: offline Persian and English recognition on CPU with live finalized segments.",
+        recommended: false,
+        repo: "Reza2kn/Shenava-Rizeh-v1.5",
+        package: None,
+        files: &[
+            ModelFile { name: "shenava-rizeh-v1.5.tzf", size: 34619127, sha256: "e04254685527e8d8a708d0cfd2e0dc18d1a589a002e9beb898057c6904dfd78a" },
+            ModelFile { name: "silero_vad.onnx", size: 2204103, sha256: "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31" },
+        ],
+        max_piece: Duration::from_secs(30),
+        terms: None,
+        markup: Markup::None,
+    },
+    ModelEntry {
+        id: "shenava-rizeh-v1.6",
+        name: "Shenava Rizeh v1.6",
+        engine: Engine::TinyAsr,
+        tier: Tier::Light,
+        capabilities: &[Capability::Offline, Capability::Streaming],
+        languages: &["fa", "en"],
+        description: "Shenava Rizeh v1.6: offline Persian and English recognition on CPU with live finalized segments.",
+        recommended: false,
+        repo: "Reza2kn/Shenava-Rizeh-v1.6",
+        package: None,
+        files: &[
+            ModelFile { name: "shenava-rizeh-v1.6.tzf", size: 34619127, sha256: "df181fd7664592c013d0b8346f41331be16c50ddc7ddea8c38bbc3abe9965fc1" },
+            ModelFile { name: "silero_vad.onnx", size: 2204103, sha256: "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31" },
+        ],
+        max_piece: Duration::from_secs(30),
+        terms: None,
+        markup: Markup::None,
+    },
+    ModelEntry {
         id: VAD_MODEL_ID,
         name: "语音活动检测",
         engine: Engine::SileroVad,
@@ -428,7 +488,7 @@ mod tests {
         for e in CATALOGUE {
             match e.engine {
                 Engine::ZipformerStreaming | Engine::SileroVad => assert_eq!(e.max_piece, Duration::ZERO, "{}", e.id),
-                Engine::TranscribeCpp | Engine::SenseVoice | Engine::Paraformer => {
+                Engine::TinyAsr | Engine::TranscribeCpp | Engine::SenseVoice | Engine::Paraformer => {
                     assert!((Duration::from_secs(30)..Duration::from_secs(120)).contains(&e.max_piece), "{}: {:?}", e.id, e.max_piece);
                 }
             }
@@ -458,20 +518,31 @@ mod tests {
 
     #[test]
     fn catalogue_invariants() {
-        assert_eq!(CATALOGUE.len(), 7);
+        assert_eq!(CATALOGUE.len(), 10);
         assert_eq!(default_entry().id, DEFAULT_MODEL_ID);
         assert_eq!(DEFAULT_MODEL_ID, "qwen3-asr-0.6b", "the core's default id names the catalogue default");
         assert_eq!(CATALOGUE.iter().filter(|e| e.recommended).count(), 1, "exactly one recommended entry");
         assert!(CATALOGUE[0].recommended, "recommended first");
         assert_eq!(
             CATALOGUE.iter().map(|e| e.id).collect::<Vec<_>>(),
-            ["qwen3-asr-0.6b", "qwen3-asr-1.7b", "sense-voice-small", "paraformer-zh", "zipformer-stream-zh-en", "medasr", "silero-vad"]
+            [
+                "qwen3-asr-0.6b",
+                "qwen3-asr-1.7b",
+                "sense-voice-small",
+                "paraformer-zh",
+                "zipformer-stream-zh-en",
+                "medasr",
+                "tinyasr-en-fa",
+                "shenava-rizeh-v1.5",
+                "shenava-rizeh-v1.6",
+                "silero-vad"
+            ]
         );
         let mut ids: Vec<&str> = CATALOGUE.iter().map(|e| e.id).collect();
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), CATALOGUE.len(), "ids are unique");
-        assert_eq!(CATALOGUE.iter().filter(|e| e.is_streaming()).count(), 1, "exactly one streaming entry");
+        assert_eq!(CATALOGUE.iter().filter(|e| e.is_streaming()).count(), 4, "one preview and three TinyASR recognition models");
         assert_eq!(streaming_entry().id, STREAMING_MODEL_ID);
         assert_eq!(CATALOGUE.iter().filter(|e| e.is_vad()).count(), 1, "exactly one VAD entry");
         assert_eq!(vad_entry().id, VAD_MODEL_ID);
@@ -495,7 +566,10 @@ mod tests {
             assert_eq!(e.size_bytes(), e.files().iter().map(|f| f.size).sum::<u64>());
             assert_eq!(entry(e.id), Some(e));
             // Streaming entries carry only `streaming`, the VAD only `vad`; every other one only `offline`.
-            if e.is_streaming() {
+            if e.engine == Engine::TinyAsr {
+                assert_eq!(e.capabilities, &[Capability::Offline, Capability::Streaming]);
+                assert!(e.engine.is_offline() && e.tier.is_visible() && e.is_streaming());
+            } else if e.is_streaming() {
                 assert_eq!(e.capabilities, STREAMING);
                 assert_eq!((e.engine, e.tier), (Engine::ZipformerStreaming, Tier::Streaming));
                 assert!(!e.engine.is_offline());

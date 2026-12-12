@@ -171,10 +171,11 @@ describe("the scene editor helpers, desktop and phone (docs/dictation.md section
       "yue",
       "ja",
       "ko",
+      "fa",
     ]);
     // A code the core accepted but the list does not offer stays selectable.
     expect(sceneLanguageChoices("fr").at(-1)).toEqual({ value: "fr", label: "fr" });
-    expect(sceneLanguageChoices("en")).toHaveLength(7);
+    expect(sceneLanguageChoices("en")).toHaveLength(8);
     expect(languageName("auto")).toBe("自动检测");
     expect(languageName("ja")).toBe("日本語 · ja");
     expect(languageName("fr")).toBe("fr");

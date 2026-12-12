@@ -25,3 +25,6 @@ ignore-dev-dependencies = true
 # third-party software.
 [private]
 ignore = true
+
+[tinyasr]
+accepted = ["GPL-3.0-or-later"]

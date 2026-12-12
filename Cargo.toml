@@ -34,7 +34,7 @@ members = [
     "apps/mobile-rn/rust",
     "apps/mobile-rn/rust/bindgen",
 ]
-exclude = ["apps/desktop/node_modules", "apps/mobile/node_modules", "apps/mobile-rn/node_modules", "packages"]
+exclude = ["vendor/tinyasr", "apps/desktop/node_modules", "apps/mobile/node_modules", "apps/mobile-rn/node_modules", "packages"]
 
 [workspace.package]
 # Static on purpose. The app version is package.json's: release-please bumps it, tauri.conf.json
@@ -57,6 +57,8 @@ unwrap_used = "warn"
 expect_used = "warn"
 
 [workspace.dependencies]
+# Vendored native CPU TinyASR API v9, pinned by vendor/tinyasr/UPSTREAM_COMMIT.txt.
+tinyasr = { path = "vendor/tinyasr", version = "=0.1.0" }
 # Multi-pattern literal matching for the personal dictionary and the literal replacement rules
 # (docs/dictation.md §16); already in the graph through `regex`.
 aho-corasick = "=1.1.5"
@@ -270,3 +272,7 @@ strip = false
 # the units. Every other package keeps the single unit above.
 [profile.release.package.voltip-server]
 codegen-units = 16
+
+# Native inference must also run at usable speed in debug builds and model tests.
+[profile.dev.package.tinyasr]
+opt-level = 3

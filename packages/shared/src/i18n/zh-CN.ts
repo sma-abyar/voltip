@@ -2160,6 +2160,7 @@ export const zhCN = {
     },
   },
   language: {
+    fa: "فارسی",
     auto: "自动检测",
     zh: "中文 · zh",
     en: "English · en",
@@ -2237,6 +2238,7 @@ export const zhCN = {
       transcribe_cpp: "transcribe.cpp",
       sense_voice: "SenseVoice",
       paraformer: "Paraformer",
+      tiny_asr: "TinyASR (CPU)",
       zipformer_streaming: "Zipformer 流式",
       silero_vad: "Silero VAD",
     },
@@ -2250,6 +2252,9 @@ export const zhCN = {
     },
     /** The product behind a tier: the secondary text of the 语音模型 menu. */
     family: {
+      "shenava-rizeh-v1_6": "Shenava Rizeh v1.6",
+      "shenava-rizeh-v1_5": "Shenava Rizeh v1.5",
+      "tinyasr-en-fa": "TinyASR Persian / English",
       "qwen3-asr-0_6b": "Qwen3-ASR 0.6B",
       "qwen3-asr-1_7b": "Qwen3-ASR 1.7B",
       "sense-voice-small": "SenseVoice Small",
@@ -2258,6 +2263,9 @@ export const zhCN = {
       medasr: "MedASR",
     },
     name: {
+      "shenava-rizeh-v1_6": "Shenava Rizeh v1.6",
+      "shenava-rizeh-v1_5": "Shenava Rizeh v1.5",
+      "tinyasr-en-fa": "TinyASR Persian / English",
       "qwen3-asr-0_6b": "均衡",
       "qwen3-asr-1_7b": "高精度",
       "sense-voice-small": "轻量",
@@ -2266,6 +2274,9 @@ export const zhCN = {
       medasr: "医学口述",
     },
     description: {
+      "shenava-rizeh-v1_6": "在 CPU 上离线识别波斯语和英语，支持说话时逐句插入。",
+      "shenava-rizeh-v1_5": "在 CPU 上离线识别波斯语和英语，支持说话时逐句插入。",
+      "tinyasr-en-fa": "在 CPU 上离线识别波斯语和英语，支持说话时逐句插入。",
       "qwen3-asr-0_6b": "推荐；Qwen3-ASR 0.6B，30 语种自动识别，自带标点；690 MB",
       "qwen3-asr-1_7b": "Qwen3-ASR 1.7B，精度最高的档位，30 语种自动识别，自带标点；1.7 GB",
       "sense-voice-small": "SenseVoice Small，支持中英日韩粤，自带标点和数字格式规整；240 MB",

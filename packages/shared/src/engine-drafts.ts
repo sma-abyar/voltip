@@ -567,7 +567,7 @@ export function providerBadges(
   return out;
 }
 
-export const LANGUAGE_CODES = ["", "zh", "en", "yue", "ja", "ko"] as const;
+export const LANGUAGE_CODES = ["", "zh", "en", "yue", "ja", "ko", "fa"] as const;
 
 /** Recognition language hints: the auto-detect label is localized, the language names are their own. */
 export function languageOptions(t: TFunction = zhT.t): { value: string; label: string }[] {

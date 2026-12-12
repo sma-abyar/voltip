@@ -1,0 +1,142 @@
+# Choose only one digit style; these optional rules affect all numbers, including technical identifiers.
+version = 1
+
+[[rule]]
+name = "Persian digits: ASCII 0"
+kind = "literal"
+pattern = '0'
+replacement = "۰"
+enabled = true
+
+[[rule]]
+name = "Persian digits: Arabic 0"
+kind = "literal"
+pattern = '٠'
+replacement = "۰"
+enabled = true
+
+[[rule]]
+name = "Persian digits: ASCII 1"
+kind = "literal"
+pattern = '1'
+replacement = "۱"
+enabled = true
+
+[[rule]]
+name = "Persian digits: Arabic 1"
+kind = "literal"
+pattern = '١'
+replacement = "۱"
+enabled = true
+
+[[rule]]
+name = "Persian digits: ASCII 2"
+kind = "literal"
+pattern = '2'
+replacement = "۲"
+enabled = true
+
+[[rule]]
+name = "Persian digits: Arabic 2"
+kind = "literal"
+pattern = '٢'
+replacement = "۲"
+enabled = true
+
+[[rule]]
+name = "Persian digits: ASCII 3"
+kind = "literal"
+pattern = '3'
+replacement = "۳"
+enabled = true
+
+[[rule]]
+name = "Persian digits: Arabic 3"
+kind = "literal"
+pattern = '٣'
+replacement = "۳"
+enabled = true
+
+[[rule]]
+name = "Persian digits: ASCII 4"
+kind = "literal"
+pattern = '4'
+replacement = "۴"
+enabled = true
+
+[[rule]]
+name = "Persian digits: Arabic 4"
+kind = "literal"
+pattern = '٤'
+replacement = "۴"
+enabled = true
+
+[[rule]]
+name = "Persian digits: ASCII 5"
+kind = "literal"
+pattern = '5'
+replacement = "۵"
+enabled = true
+
+[[rule]]
+name = "Persian digits: Arabic 5"
+kind = "literal"
+pattern = '٥'
+replacement = "۵"
+enabled = true
+
+[[rule]]
+name = "Persian digits: ASCII 6"
+kind = "literal"
+pattern = '6'
+replacement = "۶"
+enabled = true
+
+[[rule]]
+name = "Persian digits: Arabic 6"
+kind = "literal"
+pattern = '٦'
+replacement = "۶"
+enabled = true
+
+[[rule]]
+name = "Persian digits: ASCII 7"
+kind = "literal"
+pattern = '7'
+replacement = "۷"
+enabled = true
+
+[[rule]]
+name = "Persian digits: Arabic 7"
+kind = "literal"
+pattern = '٧'
+replacement = "۷"
+enabled = true
+
+[[rule]]
+name = "Persian digits: ASCII 8"
+kind = "literal"
+pattern = '8'
+replacement = "۸"
+enabled = true
+
+[[rule]]
+name = "Persian digits: Arabic 8"
+kind = "literal"
+pattern = '٨'
+replacement = "۸"
+enabled = true
+
+[[rule]]
+name = "Persian digits: ASCII 9"
+kind = "literal"
+pattern = '9'
+replacement = "۹"
+enabled = true
+
+[[rule]]
+name = "Persian digits: Arabic 9"
+kind = "literal"
+pattern = '٩'
+replacement = "۹"
+enabled = true

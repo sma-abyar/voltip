@@ -1,0 +1,38 @@
+# Optional Persian normalization. Import using Rules > Import TOML > Merge.
+# Every rule can be edited or disabled. No automatic inflection/ZWNJ insertion.
+version = 1
+
+[[rule]]
+name = "Persian: Arabic yeh to Persian yeh"
+kind = "literal"
+pattern = 'ي'
+replacement = "ی"
+enabled = true
+
+[[rule]]
+name = "Persian: Arabic kaf to Persian kaf"
+kind = "literal"
+pattern = 'ك'
+replacement = "ک"
+enabled = true
+
+[[rule]]
+name = "Persian: remove spaces around existing ZWNJ"
+kind = "regex"
+pattern = '[ \t]*‌[ \t]*'
+replacement = "‌"
+enabled = true
+
+[[rule]]
+name = "Persian: comma after Persian letter"
+kind = "regex"
+pattern = '([آ-ی]),'
+replacement = "$1،"
+enabled = false
+
+[[rule]]
+name = "Persian: question mark after Persian letter"
+kind = "regex"
+pattern = '([آ-ی])\?'
+replacement = "$1؟"
+enabled = false

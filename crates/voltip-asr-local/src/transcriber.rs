@@ -185,6 +185,7 @@ pub struct DefaultLoader;
 impl RecognizerLoader for DefaultLoader {
     fn load(&self, entry: &ModelEntry, dir: &Path, language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
         match entry.engine {
+            Engine::TinyAsr => crate::tiny::TinyLoader.load(entry, dir, language, compute),
             Engine::TranscribeCpp => GgufLoader.load(entry, dir, language, compute),
             Engine::SenseVoice | Engine::Paraformer => SherpaLoader.load(entry, dir, language, compute),
             Engine::ZipformerStreaming => Err(format!("{}: 实时预览模型不能识别整段录音", entry.id)),
@@ -197,6 +198,7 @@ impl RecognizerLoader for DefaultLoader {
 /// warm-up tickets.
 #[derive(Default)]
 struct Shared {
+    tiny: Arc<crate::tiny::TinyCache>,
     pool: Arc<Pool>,
     gpu: Mutex<GpuHealth>,
     /// Warm-ups asked for so far: one that finds a newer ticket when it may load gives way to it.
@@ -324,13 +326,13 @@ impl LocalTranscriber {
 
     /// Id of the recogniser currently in memory, if any.
     pub fn loaded(&self) -> Option<String> {
-        self.shared.pool.model()
+        self.shared.pool.model().or_else(|| self.shared.tiny.loaded())
     }
 
     /// The backend the recogniser in memory runs on (what `auto` / `gpu` turned into), while no
     /// take holds it.
     pub fn loaded_backend(&self) -> Option<String> {
-        self.shared.pool.idle_backend()
+        self.shared.pool.idle_backend().or_else(|| self.shared.tiny.loaded().map(|_| "CPU".to_owned()))
     }
 
     /// Whether the GPU is off until Voltip restarts (two GPU failures within ten minutes).
@@ -341,6 +343,7 @@ impl LocalTranscriber {
     /// Drop the recognisers (the memory) until the next transcription.
     pub fn unload(&self) {
         self.shared.pool.clear();
+        self.shared.tiny.unload();
     }
 
     /// Load the selected model for `language` where [`Self::compute`] says, now, on a background
@@ -538,7 +541,20 @@ impl Job {
 
 #[async_trait]
 impl Transcriber for LocalTranscriber {
+    fn streaming(&self, _glossary: &[String]) -> Option<Arc<dyn voltip_core::dictation::StreamingTranscriber>> {
+        let entry = self.entry().ok().filter(|e| e.engine == Engine::TinyAsr)?;
+        Some(Arc::new(crate::tiny::TinyStreaming {
+            root: self.root.clone(),
+            entry,
+            threads: self.compute.threads_or(default_threads()),
+            cache: self.shared.tiny.clone(),
+        }))
+    }
     fn warm(&self, language: Option<&str>) {
+        if let Some(streaming) = self.streaming(&[]) {
+            streaming.warm();
+            return;
+        }
         // The thread is detached: nothing waits for a warm-up.
         drop(self.warm_up(language));
     }
@@ -610,6 +626,11 @@ pub fn pad_to_min(samples: &mut Vec<f32>, sample_rate: u32) {
 pub fn language_for(engine: Engine, hint: Option<&str>) -> Option<&'static str> {
     match engine {
         Engine::Paraformer | Engine::TranscribeCpp | Engine::ZipformerStreaming | Engine::SileroVad => None,
+        Engine::TinyAsr => match hint {
+            Some("fa") => Some("fa"),
+            Some("en") => Some("en"),
+            _ => None,
+        },
         Engine::SenseVoice => Some(match hint.map(|h| h.trim().to_ascii_lowercase()).as_deref() {
             Some("zh") | Some("zh-cn") | Some("zh-hans") => "zh",
             Some("en") => "en",

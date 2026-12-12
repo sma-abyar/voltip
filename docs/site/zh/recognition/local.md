@@ -134,3 +134,9 @@ voltip-desktop --list-compute
 ```
 
 全部选项见[命令行](/zh/reference/cli)。
+
+## 此分支的波斯语语音输入
+
+<StatusTag status="building" />
+
+Windows 分支在原有模型库中增加 TinyASR Persian / English、Shenava Rizeh v1.5 和 v1.6。下载并在「本机」中选中模型，选择「边说边输入」后，已确认的句子会在说话时插入。暂未确认的文字显示在悬浮窗中。关闭 AI 润色即可在没有语言模型服务时使用识别。这些功能尚未在上游发布。

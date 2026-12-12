@@ -1142,10 +1142,11 @@ impl ResolvedEngines {
                 Err((issue, model)) => (None, Some(issue), model),
             },
         };
-        let streaming_model = models.iter().find(|m| m.is_streaming()).map(LocalModelRef::of);
+        let streaming_model = models.iter().find(|m| m.is_streaming() && !m.capabilities.iter().any(|c| c == crate::CAPABILITY_OFFLINE)).map(LocalModelRef::of);
         let providers = provider_statuses(settings, secrets, built_in, &local, asr_provider, llm_provider);
         let cloud_preview = asr_provider == ProviderId::Builtin && asr_remote.is_some() && built_in.asr_live_preview;
-        let asr_streams = asr_remote.as_ref().is_some_and(|r| AsrProtocol::resolve(asr_provider, &r.url, &r.model).streams());
+        let asr_streams = asr_remote.as_ref().is_some_and(|r| AsrProtocol::resolve(asr_provider, &r.url, &r.model).streams())
+            || (asr_provider == ProviderId::Local && models.iter().any(|m| m.id == local.id && m.is_streaming()));
         let asr_primary = match (&local_model, &asr_remote) {
             (Some(local), _) => local.installed.then(|| Primary { key: local_key(&local.id), local: true }),
             (None, Some(remote)) => Some(Primary { key: quota_key(ServiceKind::Asr, asr_provider, remote), local: false }),
@@ -3249,5 +3250,51 @@ mod tests {
         assert_eq!(serde_json::to_value(&custom).unwrap()["done_dwell_ms"], serde_json::json!(500));
         let resolved = ResolvedEngines::resolve(&custom, &UserSecrets::default(), &BuiltIn::EMPTY);
         assert_eq!(resolved.done_dwell_ms, 500);
+    }
+}
+
+#[cfg(test)]
+mod tinyasr_tests {
+    use super::*;
+    use crate::ModelInstallState;
+
+    #[test]
+    fn selected_dual_capability_model_uses_its_own_native_stream_with_preview_disabled() {
+        let native = crate::ModelState {
+            id: "native-fa".into(),
+            name: "Native Persian".into(),
+            engine: "tiny_asr".into(),
+            tier: "light".into(),
+            capabilities: vec![crate::CAPABILITY_OFFLINE.into(), crate::CAPABILITY_STREAMING.into()],
+            languages: vec!["fa".into(), "en".into()],
+            description: String::new(),
+            size_bytes: 1,
+            recommended: false,
+            state: ModelInstallState::Installed { path: "model".into(), installed_at: 1 },
+            active: false,
+            files: Vec::new(),
+            package: None,
+            terms: None,
+            repo: String::new(),
+            dir: String::new(),
+        };
+        for mode in [OutputMode::WholeTake, OutputMode::StreamingFinal, OutputMode::LiveInject] {
+            let settings = EngineSettings {
+                asr_provider: ProviderId::Local,
+                local_model: Some(native.id.clone()),
+                local_preview: false,
+                provider_preview: false,
+                refine_enabled: false,
+                output_mode: mode,
+                ..EngineSettings::default()
+            };
+            let resolved = ResolvedEngines::resolve_with_models(&settings, &UserSecrets::default(), &BuiltIn::default(), &[native.clone()]);
+            assert!(resolved.asr_remote.is_none());
+            assert!(resolved.asr_streams && resolved.live_ready());
+            assert!(resolved.streaming_model.is_none(), "a recognition model must not become a secondary preview");
+            assert_eq!(resolved.live_source(), Some(LiveSource::Stream));
+            assert_eq!(resolved.effective_output_mode(), if mode == OutputMode::WholeTake { OutputMode::StreamingFinal } else { mode });
+            assert_eq!(resolved.status().asr_provider, ProviderId::Local);
+        }
     }
 }

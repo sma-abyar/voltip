@@ -188,3 +188,7 @@ runs landed in a row on 2026-09-30, and one of them stalled a release for an hou
   again then. `CHANGELOG.md` stays release-please's list of commits. The owner reviews the notes
   before the release PR merges. Google Play's release notes keep Play's 500-character limit per
   language and cover the phone's changes.
+
+## TinyASR Windows fork
+
+See TINYASR_INTEGRATION.md, DEVELOPMENT.md and PROJECT_STATUS.md. The user explicitly requested the GPL native TinyASR dependency; the package-specific license exception is intentional. Keep its vendored LICENSE and provenance. Do not describe overlay partials or end-of-recording insertion as real-time typing. Do not enable direct partial replacement without safe target-range tracking. GitHub fork/push is optional for local work and deferred by the user.

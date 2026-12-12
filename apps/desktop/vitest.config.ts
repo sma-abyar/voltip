@@ -5,6 +5,10 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: "jsdom",
+    // Windows jsdom reports win32, while four existing default-platform tests
+    // intentionally exercise the Linux browser fallback. Pin that test environment
+    // consistently; explicit Windows/macOS UA tests still exercise those platforms.
+    environmentOptions: { jsdom: { userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 jsdom/30.1.3" } },
     globals: true,
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["src/test/setup.ts"],
