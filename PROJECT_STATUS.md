@@ -50,6 +50,13 @@ The complete editable checkout and Git history remain in this repository. The Wi
 - During Desktop fork-path inspection, upstream's push URL was temporarily blocked locally. Desktop's Publish action failed against that blocked URL; it did not write to upstream. The fork was then created in the already signed-in browser, and Desktop published to the configured personal `origin`. The temporary push URL override was removed afterward.
 - No application code changed in this session. `make verify` was attempted but could not start because `make` is not installed/on PATH in this Windows shell. Prior targeted validation above remains the available evidence; the full gate and cross-platform CI remain unverified.
 
+## Personal fork release and microphone report (2026-12-13)
+
+- At the user's request, published a regular release (not draft or pre-release): https://github.com/sma-abyar/voltip/releases/tag/tinyasr-windows-1 . Title: `Voltip TinyASR — Windows x64`; tag points to `79a8121` on the TinyASR branch. This is a personal fork release; nothing was published to upstream.
+- Uploaded the existing installer, portable ZIP, corresponding-source ZIP, complete Git history bundle, third-party notices and SHA256SUMS unchanged. Verified all six GitHub asset SHA-256 digests against the local files after publication. Models remain separate downloads.
+- The user reports that testing with their own physical microphone worked well. This is user-reported manual evidence on their system; target-application focus/insertion across applications, clean Windows installation and the full verification gate remain pending.
+- Release notes include installation steps, the microphone report and remaining limits. Preview wording and the pre-release label were removed following the user's clarification; no package version was manually changed.
+
 ## Modified areas
 
 - `crates/voltip-asr-local`: catalog, model storage integration, native adapter and real-model tests.
@@ -62,7 +69,7 @@ The complete editable checkout and Git history remain in this repository. The Wi
 
 ## Remaining work and limits
 
-- Physical microphone, actual target-application insertion/focus changes, shortcut conflicts, GUI startup and clean Windows 10 installation are not manually verified. The full definition of done requires those checks.
+- The user reports a successful physical microphone test on their system. Actual target-application insertion/focus changes across applications, shortcut conflicts, GUI startup and clean Windows 10 installation are not comprehensively verified. The full definition of done requires those checks.
 - Direct partial-word insertion/correction is not implemented. Only overlay partials and live finalized-segment insertion are supported.
 - Catalog-file import is supported; registration of arbitrary custom TZF models and additional official language catalogs remains pending.
 - No new shortcut defaults or system startup settings were silently installed. Configure them in the existing settings UI.
