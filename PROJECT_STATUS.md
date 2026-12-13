@@ -37,7 +37,18 @@ See TESTING_BENCHMARKS.md for exact scope, timings and limitations.
 
 Final Windows outputs are under `dist/windows-x64/`: NSIS setup, portable ZIP, corresponding-source ZIP, third-party notices and SHA256SUMS. The portable directory contains the executable and three required runtime DLLs. Speech models are separate downloads, not bundled into the source archive.
 
-The complete editable checkout and Git history remain in this repository. Fork/push was deferred by the user; the only remote is upstream and no changes were pushed there. A GitHub fork is unnecessary for building or keeping the local source.
+The complete editable checkout and Git history remain in this repository. The Windows installer, portable ZIP, source ZIP and Git history bundle in `dist/windows-x64/` were preserved during fork publication; they were not rebuilt or uploaded as a release.
+
+## GitHub fork publication (2026-12-13)
+
+- Fresh Windows Computer Use access succeeded. GitHub Desktop was signed in as `sma-abyar`; no new CLI login or credential extraction was needed.
+- Created and verified the personal fork: https://github.com/sma-abyar/voltip (forked from `sunerpy/voltip`).
+- `origin` points to `https://github.com/sma-abyar/voltip.git`; `upstream` remains `https://github.com/sunerpy/voltip.git`. The default push destination and this branch's push remote are explicitly `origin`.
+- Published `feature/tinyasr-windows` through GitHub Desktop, retaining commits `6d78d66`, `4f8ae23` and `0791fde` and their ancestor history. Verified the remote branch at full SHA `0791fde9f6edd0c1d9e039422ba250c06ba688ac` before this status-only follow-up commit.
+- Branch: https://github.com/sma-abyar/voltip/tree/feature/tinyasr-windows
+- No changes were pushed to upstream. No upstream pull request, tag or GitHub release was created.
+- During Desktop fork-path inspection, upstream's push URL was temporarily blocked locally. Desktop's Publish action failed against that blocked URL; it did not write to upstream. The fork was then created in the already signed-in browser, and Desktop published to the configured personal `origin`. The temporary push URL override was removed afterward.
+- No application code changed in this session. `make verify` was attempted but could not start because `make` is not installed/on PATH in this Windows shell. Prior targeted validation above remains the available evidence; the full gate and cross-platform CI remain unverified.
 
 ## Modified areas
 
