@@ -58,8 +58,19 @@ impl<'m> Transcription<'m> {
         }
         let langs = allowed(m, langs);
         Transcription {
-            m, audio: a, vf, lang: langs[0], langs, beam: beam.max(1), open0: 0, ctx: 0, ended: true, last_end: 0.0,
-            para: crate::tinypar::ParaState::new(), pending: alloc::collections::VecDeque::new(), eof: false,
+            m,
+            audio: a,
+            vf,
+            lang: langs[0],
+            langs,
+            beam: beam.max(1),
+            open0: 0,
+            ctx: 0,
+            ended: true,
+            last_end: 0.0,
+            para: crate::tinypar::ParaState::new(),
+            pending: alloc::collections::VecDeque::new(),
+            eof: false,
         }
     }
 

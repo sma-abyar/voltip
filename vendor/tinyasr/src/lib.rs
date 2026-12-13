@@ -35,11 +35,11 @@ extern crate alloc;
 
 mod compat;
 mod fbank;
-mod kernels;
-mod model;
 #[cfg(feature = "c-api")]
 mod ffi;
 mod file;
+mod kernels;
+mod model;
 // a static library without std carries its allocator (the host's malloc) and panic handler
 #[cfg(all(not(feature = "std"), not(target_arch = "wasm32"), not(test)))]
 mod no_std_runtime;

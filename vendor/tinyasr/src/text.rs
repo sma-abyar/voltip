@@ -101,8 +101,7 @@ fn khmer_units(ws: Vec<W>) -> Vec<W> {
         }
         // a bare consonant: one consonant and only non-vowel signs (់ ៍ ...), no coeng, no vowel sign
         let bare = |(x, y): (usize, usize)| {
-            ('\u{1780}'..='\u{17A2}').contains(&ch[x].1)
-                && ch[x + 1..y].iter().all(|&(_, c)| matches!(c, '\u{17C9}'..='\u{17D1}' | '\u{17D3}' | '\u{17DD}'))
+            ('\u{1780}'..='\u{17A2}').contains(&ch[x].1) && ch[x + 1..y].iter().all(|&(_, c)| matches!(c, '\u{17C9}'..='\u{17D1}' | '\u{17D3}' | '\u{17DD}'))
         };
         let has = |(x, y): (usize, usize), c: char| ch[x..y].iter().any(|&(_, d)| d == c);
         // a cluster with the bantoc ់ is itself a final: it takes none
@@ -147,8 +146,7 @@ fn char_units(w: W, out: &mut Vec<W>) {
     for i in 1..=ch.len() {
         let new = i == ch.len() || {
             let (c, p) = (ch[i].1, ch[i - 1].1);
-            !opening(p)
-                && (wide(c) || opening(c) || run(c) && !(run(p) || matches!(p, '.' | ',' | ':' | '\'' | '-' | '%')))
+            !opening(p) && (wide(c) || opening(c) || run(c) && !(run(p) || matches!(p, '.' | ',' | ':' | '\'' | '-' | '%')))
         };
         if new {
             cl.push((a, i));

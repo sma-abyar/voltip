@@ -461,7 +461,9 @@ mod imp {
         #[test]
         fn task_panic_reaches_the_caller() {
             let ex = Arc::new(Exec::Pool(Pool::new(2)));
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| enter(Some(&ex), || map(64, usize::MAX, |i| if i == 63 { panic!("boom") } else { i }))));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                enter(Some(&ex), || map(64, usize::MAX, |i| if i == 63 { panic!("boom") } else { i }))
+            }));
             assert!(r.is_err());
             // and the pool still works
             assert_eq!(enter(Some(&ex), || map(3, usize::MAX, |i| i)), vec![0, 1, 2]);

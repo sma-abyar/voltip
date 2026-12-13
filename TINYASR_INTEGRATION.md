@@ -98,3 +98,7 @@ claims are made from upstream benchmark numbers.
 ## Optional Persian normalization presets
 
 `config/persian/` supplies importable rules for Arabic ی/ک normalization, existing ZWNJ spacing, opt-in punctuation, and either Persian or English digits. Each rule remains configurable using the existing Rules UI. See its README. No morphology is guessed and no rules are installed silently.
+
+## Bounded pause commits
+
+The public 14.466 s Persian recording exposed a real failure: the semantic end-of-turn head could defer every commit until finish. The adapter now also uses the model-provided native Silero VAD. After 1.2 seconds of trailing silence it flushes the current native Session and creates the next Session over the same warm model while microphone capture remains open. Native VAD state stays continuous. Word timestamps are shifted onto the recording timeline and already committed words are never replayed. Low-CPU greedy periodic refreshes retain beam search for sentence-final passes. This is a fixed pause policy, matching the existing local adapter; there is no separate pause-setting UI.

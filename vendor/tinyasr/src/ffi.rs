@@ -6,7 +6,7 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::ffi::{c_char, CStr};
+use core::ffi::{CStr, c_char};
 
 use crate::{Event, Files, Models, Options, Session, Transcription, Word};
 
@@ -136,22 +136,10 @@ pub extern "C" fn tinyasr_version() -> u32 {
 /// Load the models from memory (copied; the caller may free them after). On failure
 /// returns null and writes the reason (NUL-terminated, truncated) to `err` if not null.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tinyasr_load(
-    asr: *const u8,
-    asr_len: usize,
-    vad: *const u8,
-    vad_len: usize,
-    err: *mut c_char,
-    err_len: usize,
-) -> *mut Models {
+pub unsafe extern "C" fn tinyasr_load(asr: *const u8, asr_len: usize, vad: *const u8, vad_len: usize, err: *mut c_char, err_len: usize) -> *mut Models {
     let r = (|| {
         // SAFETY: the caller passes valid (pointer, length) pairs.
-        let f = unsafe {
-            Files {
-                asr: bytes(asr, asr_len).ok_or("no recognizer model")?,
-                vad: bytes(vad, vad_len).ok_or("no VAD model")?,
-            }
-        };
+        let f = unsafe { Files { asr: bytes(asr, asr_len).ok_or("no recognizer model")?, vad: bytes(vad, vad_len).ok_or("no VAD model")? } };
         Models::load(f)
     })();
     match r {
@@ -173,13 +161,7 @@ pub unsafe extern "C" fn tinyasr_load(
 /// Bind an optional `tinypar` paragraph / line-break model (.tpar, uncompressed, copied).
 /// Pass null (or len 0) to disable paragraphing. Returns 1 on success, 0 on failure (reason in `err`).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tinyasr_set_para(
-    m: *mut Models,
-    para: *const u8,
-    para_len: usize,
-    err: *mut c_char,
-    err_len: usize,
-) -> i32 {
+pub unsafe extern "C" fn tinyasr_set_para(m: *mut Models, para: *const u8, para_len: usize, err: *mut c_char, err_len: usize) -> i32 {
     // SAFETY: m is null or came from tinyasr_load, and no session or file uses it at the moment.
     let Some(m) = (unsafe { m.as_mut() }) else {
         return 0;

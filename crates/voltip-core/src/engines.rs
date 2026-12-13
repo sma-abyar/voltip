@@ -3288,7 +3288,7 @@ mod tinyasr_tests {
                 output_mode: mode,
                 ..EngineSettings::default()
             };
-            let resolved = ResolvedEngines::resolve_with_models(&settings, &UserSecrets::default(), &BuiltIn::default(), &[native.clone()]);
+            let resolved = ResolvedEngines::resolve_with_models(&settings, &UserSecrets::default(), &BuiltIn::from_build(), &[native.clone()]);
             assert!(resolved.asr_remote.is_none());
             assert!(resolved.asr_streams && resolved.live_ready());
             assert!(resolved.streaming_model.is_none(), "a recognition model must not become a secondary preview");

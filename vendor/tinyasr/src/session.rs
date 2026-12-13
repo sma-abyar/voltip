@@ -76,14 +76,14 @@ pub struct Session<'m> {
     last_shown: String,
     finished: bool,
     ev: Vec<Event>,
-    unfinished: bool, // in a pause the end-of-turn head says the speaker goes on after
-    skip_stream: bool, // second-pass only (enabled dynamically when falling behind)
-    stream_secs: f64,  // cumulative wall time spent in stream.accept()
-    stream_aud: i64,   // cumulative samples passed to stream.accept()
-    open_ends: Vec<(f64, String)>, // sentence ends the last re-decode wrote (end s, word)
-    prev_ends: Vec<(f64, String)>, // and the one before it
+    unfinished: bool,                // in a pause the end-of-turn head says the speaker goes on after
+    skip_stream: bool,               // second-pass only (enabled dynamically when falling behind)
+    stream_secs: f64,                // cumulative wall time spent in stream.accept()
+    stream_aud: i64,                 // cumulative samples passed to stream.accept()
+    open_ends: Vec<(f64, String)>,   // sentence ends the last re-decode wrote (end s, word)
+    prev_ends: Vec<(f64, String)>,   // and the one before it
     last_frozen: Vec<(f64, String)>, // last few frozen words (end s, norm) to dedup late stream tail after freeze
-    committed: Vec<Vec<Word>>, // kept only when tinypar is set, to format with full context at finish()
+    committed: Vec<Vec<Word>>,       // kept only when tinypar is set, to format with full context at finish()
 }
 
 impl<'m> Session<'m> {
@@ -295,9 +295,10 @@ impl<'m> Session<'m> {
             let (mut k, mut j) = (0, 0);
             while k < tw.len() && tw[k].t < lw_te + 0.8 {
                 let nt = norm(&tw[k].w);
-                let Some(i) = last[j.min(last.len())..].iter().position(|w| {
-                    *w == nt || (!w.is_empty() && nt.chars().count() >= 2 && (w.starts_with(&nt) || nt.starts_with(w.as_str())))
-                }) else {
+                let Some(i) = last[j.min(last.len())..]
+                    .iter()
+                    .position(|w| *w == nt || (!w.is_empty() && nt.chars().count() >= 2 && (w.starts_with(&nt) || nt.starts_with(w.as_str()))))
+                else {
                     break;
                 };
                 j += i + 1;
@@ -370,7 +371,13 @@ impl<'m> Session<'m> {
                 self.stoks.clear();
             }
         }
-        let mult = if self.skip_stream { 1.5 } else if self.opt.low_cpu { 3.0 } else { 2.0 };
+        let mult = if self.skip_stream {
+            1.5
+        } else if self.opt.low_cpu {
+            3.0
+        } else {
+            2.0
+        };
         self.gap = mult * secs * SR as f64;
         // output frames are 40 ms = one input frame: back to the original timeline
         let tk: Vec<Token> = tk.iter().map(|t| Token { frame: map[(t.frame as usize).min(map.len() - 1)] as u32, ..*t }).collect();
@@ -587,10 +594,7 @@ impl<'m> Session<'m> {
         }
         // at most ~1/3 of real time on re-decodes (1/4 in low_cpu): the next one waits for 2x (3x) the audio the last one took
         let refresh = if self.opt.low_cpu { REFRESH * 2 } else { REFRESH };
-        if self.full_dirty
-            && (self.pos - self.full_at) as f64 >= self.gap
-            && (self.quiet >= PAUSE || self.pos - self.full_at >= refresh)
-        {
+        if self.full_dirty && (self.pos - self.full_at) as f64 >= self.gap && (self.quiet >= PAUSE || self.pos - self.full_at >= refresh) {
             self.redecode(false);
         }
         self.display();
@@ -658,7 +662,6 @@ pub(crate) fn close(w: &str, finished: bool, lang: &crate::model::LangInfo) -> S
     let base = trim_trail(w.trim_end_matches(end_mark(lang)), lang);
     if finished { format!("{base}{}", end_mark(lang)) } else { format!("{base}...") }
 }
-
 
 #[cfg(test)]
 mod tests {

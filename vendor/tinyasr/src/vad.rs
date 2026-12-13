@@ -56,11 +56,7 @@ impl Vad {
     pub fn from_onnx(b: &[u8]) -> Result<Vad, &'static str> {
         let g = Graph::parse(b)?;
         // weights of the 16 kHz branch: v6 prefixes them with "16k/", v5 with "If_0_then_branch__Inline_0__"
-        let pfx = if g.tensor("16k/stft.forward_basis_buffer").is_ok() {
-            "16k/"
-        } else {
-            "If_0_then_branch__Inline_0__"
-        };
+        let pfx = if g.tensor("16k/stft.forward_basis_buffer").is_ok() { "16k/" } else { "If_0_then_branch__Inline_0__" };
         let w = |name: &str| -> Result<Vec<f32>, &'static str> {
             let mut key = alloc::string::String::from(pfx);
             key.push_str(name);

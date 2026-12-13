@@ -38,7 +38,10 @@ fn native_cpu_load_and_whole_recording() {
 
 #[tokio::test]
 #[ignore = "requires VOLTIP_TINY_MODEL_DIR and a public/licensed VOLTIP_TINY_WAV"]
-async fn native_stream_commits_before_finish_reuses_model_and_cancels() {
+// Regression evidence: the real-model test under concurrent CPU compilation produced
+// partials but no commit before finish in default and low-CPU modes; the native
+// 1.2-second VAD pause policy must commit without stopping microphone capture.
+async fn regression_native_stream_commits_before_finish_reuses_model_and_cancels() {
     use std::sync::Arc;
     use voltip_asr_local::{LocalTranscriber, ModelStore};
     use voltip_core::dictation::{StreamEvent, Transcriber};

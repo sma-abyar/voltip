@@ -42,3 +42,6 @@ apps/mobile-rn/.expo/
 apps/mobile-rn/modules/voltip-native/android/src/main/jniLibs/
 apps/mobile-rn/modules/voltip-native/android/src/main/java/dev/voltip/rn/uniffi/
 apps/mobile-rn/modules/voltip-native/android/build/
+
+# Corresponding source archive generated for this local TinyASR package.
+/apps/desktop/src-tauri/resources/Voltip-TinyASR-source.zip

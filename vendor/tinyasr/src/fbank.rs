@@ -31,9 +31,7 @@ fn mel_scale(f: f64) -> f64 {
 
 impl Fbank {
     pub fn new() -> Fbank {
-        let window = (0..LEN)
-            .map(|i| (0.5 - 0.5 * (2.0 * core::f64::consts::PI * i as f64 / (LEN - 1) as f64).cos()).powf(0.85) as f32)
-            .collect();
+        let window = (0..LEN).map(|i| (0.5 - 0.5 * (2.0 * core::f64::consts::PI * i as f64 / (LEN - 1) as f64).cos()).powf(0.85) as f32).collect();
         let (lo, hi) = (mel_scale(20.0), mel_scale(8000.0 - 400.0));
         let delta = (hi - lo) / (BINS + 1) as f64;
         let mel = (0..BINS)

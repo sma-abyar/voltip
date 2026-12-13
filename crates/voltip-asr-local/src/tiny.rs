@@ -8,7 +8,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use parking_lot::Mutex;
-use tinyasr::{Event, Files, Models, Options, Session, Transcription, Word};
+use tinyasr::{Event, Files, Models as AsrModels, Options, Session, Transcription, Vad, VadState, Word};
 use voltip_core::dictation::{DictationError, Segment, StreamEvent, StreamFinal, StreamingSession, StreamingTranscriber};
 use voltip_core::providers::ProviderId;
 
@@ -19,6 +19,14 @@ use crate::transcriber::{Abort, RecognizeError, Recognizer, RecognizerLoader, de
 
 // Limit decompression before handing untrusted imported bytes to the model parser.
 const MAX_MODEL_BYTES: u64 = 512 * 1024 * 1024;
+const VAD_FRAME: usize = 512;
+// Same trailing-pause policy as the existing local streaming adapter: 1.2 s.
+const PAUSE_SAMPLES: usize = 16_000 * 6 / 5;
+
+struct Models {
+    asr: AsrModels,
+    vad: Vad,
+}
 
 fn bytes(path: &Path) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -37,10 +45,11 @@ fn load(entry: &ModelEntry, dir: &Path, threads: usize) -> Result<Arc<Models>, S
     let vad = entry.files().iter().find(|f| f.name.starts_with("silero_vad.onnx")).ok_or_else(|| format!("{}: missing TinyASR VAD v5/v6", entry.id))?;
     let started = Instant::now();
     let (asr, vad) = (bytes(&dir.join(asr.name))?, bytes(&dir.join(vad.name))?);
-    let mut models = Models::load(Files { asr: &asr, vad: &vad }).map_err(|e| format!("{}: {e}", entry.id))?;
+    let mut models = AsrModels::load(Files { asr: &asr, vad: &vad }).map_err(|e| format!("{}: {e}", entry.id))?;
     models.set_threads(threads.max(1));
     tracing::info!(model = entry.id, load_ms = started.elapsed().as_millis() as u64, threads, "TinyASR loaded on CPU");
-    Ok(Arc::new(models))
+    let detector = Vad::from_onnx(&vad).map_err(|e| format!("{}: {e}", entry.id))?;
+    Ok(Arc::new(Models { asr: models, vad: detector }))
 }
 
 fn text(words: &[Word]) -> String {
@@ -80,7 +89,7 @@ impl Recognizer for Offline {
         let audio = crate::gguf::resample_to_model_rate(samples, rate).map_err(RecognizeError::other)?;
         let languages: Vec<&str> = self.language.as_deref().into_iter().collect();
         let mut words = Vec::new();
-        for piece in Transcription::new(&self.models, &audio, &languages, tinyasr::DEFAULT_BEAM) {
+        for piece in Transcription::new(&self.models.asr, &audio, &languages, tinyasr::DEFAULT_BEAM) {
             if abort.is_aborted() {
                 return Err(RecognizeError::cancelled("cancelled"));
             }
@@ -136,6 +145,53 @@ impl TinyStreaming {
     }
 }
 
+// Keep VAD state continuous across utterances, but arm each endpoint only after speech.
+#[derive(Default)]
+struct Pause {
+    voiced: bool,
+    heard: bool,
+    quiet: usize,
+}
+
+impl Pause {
+    fn observe(&mut self, probability: f32) -> bool {
+        self.voiced = probability > 0.5 || (self.voiced && probability > 0.35);
+        if self.voiced {
+            self.heard = true;
+            self.quiet = 0;
+        } else if self.heard {
+            self.quiet += VAD_FRAME;
+            if self.quiet >= PAUSE_SAMPLES {
+                self.heard = false;
+                self.quiet = 0;
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn shift(mut events: Vec<Event>, offset: f32) -> Vec<Event> {
+    let add = |words: &mut Vec<Word>| {
+        for word in words {
+            word.start += offset;
+            word.end += offset;
+        }
+    };
+    for event in &mut events {
+        match event {
+            Event::Commit(words) | Event::Replace(words) => add(words),
+            Event::Partial { open, tail } => {
+                add(open);
+                add(tail);
+            }
+            Event::Eou { at, .. } => *at += offset,
+            Event::Language(_) => {}
+        }
+    }
+    events
+}
+
 enum Request {
     Feed(Vec<f32>),
     Finish,
@@ -153,11 +209,41 @@ impl StreamingTranscriber for TinyStreaming {
                 let languages: Vec<&str> = language.as_deref().into_iter().collect();
                 // Created and dropped on this worker; the model outlives its borrowed Session.
                 // No paragraph model: Event::Replace must never rewrite already inserted text.
-                let mut session = Session::new(&models, &languages, Options::default());
+                let options = || Options { low_cpu: true, ..Options::default() };
+                let mut session = Session::new(&models.asr, &languages, options());
+                let mut vad_state = VadState::new();
+                let mut pause = Pause::default();
+                let mut pending = Vec::new();
+                let mut processed = 0u64;
+                let mut offset = 0.0f32;
                 while let Ok(request) = requests.recv() {
-                    let (events, finished) = match request {
-                        Request::Feed(audio) => (session.push(&audio), false),
-                        Request::Finish => (session.finish(), true),
+                    let mut events = Vec::new();
+                    let finished = match request {
+                        Request::Feed(audio) => {
+                            pending.extend(audio);
+                            let ready = pending.len() / VAD_FRAME * VAD_FRAME;
+                            let audio: Vec<f32> = pending.drain(..ready).collect();
+                            for frame in audio.as_chunks::<VAD_FRAME>().0 {
+                                events.extend(shift(session.push(frame), offset));
+                                processed += VAD_FRAME as u64;
+                                if pause.observe(models.vad.chunk(&mut vad_state, frame)) {
+                                    // The semantic end-of-turn head may defer a sentence indefinitely.
+                                    // A real 1.2 s VAD pause still commits it while capture remains open.
+                                    // finish emits only words not already committed by this Session.
+                                    events.extend(shift(session.finish(), offset));
+                                    offset = processed as f32 / tinyasr::SAMPLE_RATE as f32;
+                                    session = Session::new(&models.asr, &languages, options());
+                                }
+                            }
+                            false
+                        }
+                        Request::Finish => {
+                            if !pending.is_empty() {
+                                events.extend(shift(session.push(&pending), offset));
+                            }
+                            events.extend(shift(session.finish(), offset));
+                            true
+                        }
                     };
                     if replies.send(events).is_err() || finished {
                         break;
@@ -289,6 +375,35 @@ impl StreamingSession for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn regression_a_pause_commits_once_without_ending_capture() {
+        // Real-model regression: partials were produced but the 14.466 s public sample
+        // reached finish without any endpoint. Its native VAD contains a 1.248 s pause.
+        let mut pause = Pause::default();
+        for _ in 0..100 {
+            assert!(!pause.observe(0.0));
+        }
+        assert!(!pause.observe(0.9));
+        for _ in 0..37 {
+            assert!(!pause.observe(0.0));
+        }
+        assert!(pause.observe(0.0));
+        for _ in 0..100 {
+            assert!(!pause.observe(0.0));
+        }
+        assert!(!pause.observe(0.9));
+        for _ in 0..37 {
+            assert!(!pause.observe(0.0));
+        }
+        assert!(pause.observe(0.0));
+        let shifted = shift(vec![Event::Commit(vec![word("بعدی", false)])], 10.0);
+        let Event::Commit(words) = &shifted[0] else {
+            panic!("commit");
+        };
+        assert_eq!(words[0].start, 10.1);
+        assert_eq!(words[0].end, 10.6);
+    }
+
     fn word(value: &str, join: bool) -> Word {
         Word { text: value.into(), start: 0.1, end: 0.6, join }
     }

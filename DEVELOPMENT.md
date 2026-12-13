@@ -29,3 +29,9 @@ No modifications to its Rust source should be hidden as original upstream code.
 Before pushing, run the repository's full `make verify` gates where available;
 individual checks do not substitute for that gate. Do not push upstream or publish
 a release without the user's approval.
+
+## Native Windows packaging
+
+Generate third-party notices with cargo-about 0.9.3 using `--output-file` (PowerShell cannot pipe its JSON), then the existing `third-party-notices.py --about-json ... --pnpm-json ...` with `python -X utf8`. The first script run audits licenses; it does not compile or upload audio. After committing the source, create `apps/desktop/src-tauri/resources/Voltip-TinyASR-source.zip` with `git archive --format=zip HEAD`.
+
+Build with `npx --yes pnpm@9.15.9 --filter @voltip/desktop exec tauri build --ci --bundles nsis --no-sign`. Bundle the same binary with `tauri bundle --ci --bundles nsis --config src-tauri/tauri.tinyasr-windows.conf.json` so notices and corresponding source accompany it. Preserve the three sherpa-onnx runtime DLLs beside a portable executable. No signing credentials are required for the local package.

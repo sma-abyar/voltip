@@ -134,3 +134,21 @@ mod tests {
         assert!(parse_rules_toml(&"#".repeat(MAX_TOML_BYTES + 1)).unwrap_err().to_string().contains("256 KiB"));
     }
 }
+
+#[cfg(test)]
+mod persian_presets {
+    use super::*;
+    #[test]
+    fn optional_persian_rule_files_parse_and_validate_through_the_native_importer() {
+        for source in [
+            include_str!("../../../../config/persian/normalization.toml"),
+            include_str!("../../../../config/persian/digits-persian.toml"),
+            include_str!("../../../../config/persian/digits-english.toml"),
+        ] {
+            let rules = parse_rules_toml(source).unwrap();
+            assert!(!rules.is_empty());
+        }
+        let conservative = parse_rules_toml(include_str!("../../../../config/persian/normalization.toml")).unwrap();
+        assert_eq!(conservative.iter().filter(|r| r.enabled).count(), 3, "punctuation stays opt-in");
+    }
+}

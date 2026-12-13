@@ -137,9 +137,7 @@ fn tensor(b: &[u8]) -> Result<(String, Tensor), &'static str> {
         3 => Data::I8(i32s.iter().map(|&x| x as i8).collect()),
         6 if !raw.is_empty() => Data::I32(raw.chunks_exact(4).map(|c| i32::from_le_bytes(le4(c))).collect()),
         6 => Data::I32(i32s.iter().map(|&x| x as i32).collect()),
-        7 if !raw.is_empty() => {
-            Data::I64(raw.chunks_exact(8).map(|c| i64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect())
-        }
+        7 if !raw.is_empty() => Data::I64(raw.chunks_exact(8).map(|c| i64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect()),
         7 => Data::I64(i64s),
         // other types (bool, strings) are never weights here
         _ => Data::U8(Vec::new()),

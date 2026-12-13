@@ -5,10 +5,10 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::Word;
 #[cfg(not(feature = "std"))]
 use crate::compat::F32Ext;
 use crate::kernels::{self, Packed};
-use crate::Word;
 
 const NUM_BUCKETS: usize = 8192;
 const EMB_DIM: usize = 64;
@@ -30,18 +30,18 @@ const MIN_BLOCK_CHARS: usize = 180;
 const BALANCED_TAU_PP: f32 = 0.50;
 
 struct Layer {
-    qkv_w: Packed,    // [480, 160]
-    qkv_b: Vec<f32>,  // [480]
-    out_w: Packed,    // [160, 160]
-    out_b: Vec<f32>,  // [160]
-    ff1_w: Packed,    // [320, 160]
-    ff1_b: Vec<f32>,  // [320]
-    ff2_w: Packed,    // [160, 320]
-    ff2_b: Vec<f32>,  // [160]
-    n1_w: Vec<f32>,   // [160]
-    n1_b: Vec<f32>,   // [160]
-    n2_w: Vec<f32>,   // [160]
-    n2_b: Vec<f32>,   // [160]
+    qkv_w: Packed,   // [480, 160]
+    qkv_b: Vec<f32>, // [480]
+    out_w: Packed,   // [160, 160]
+    out_b: Vec<f32>, // [160]
+    ff1_w: Packed,   // [320, 160]
+    ff1_b: Vec<f32>, // [320]
+    ff2_w: Packed,   // [160, 320]
+    ff2_b: Vec<f32>, // [160]
+    n1_w: Vec<f32>,  // [160]
+    n1_b: Vec<f32>,  // [160]
+    n2_w: Vec<f32>,  // [160]
+    n2_b: Vec<f32>,  // [160]
 }
 
 /// Loaded tinypar model (read-only; shared across sessions / files on `Models`).
@@ -101,7 +101,14 @@ fn layer_norm(x: &[f32], w: &[f32], b: &[f32], out: &mut [f32]) {
     let d = x.len();
     let inv_d = 1.0 / d as f32;
     let mean: f32 = x.iter().sum::<f32>() * inv_d;
-    let var: f32 = x.iter().map(|&v| { let t = v - mean; t * t }).sum::<f32>() * inv_d;
+    let var: f32 = x
+        .iter()
+        .map(|&v| {
+            let t = v - mean;
+            t * t
+        })
+        .sum::<f32>()
+        * inv_d;
     let inv_std = 1.0 / (var + 1e-5).sqrt();
     for i in 0..d {
         out[i] = (x[i] - mean) * inv_std * w[i] + b[i];
@@ -343,10 +350,7 @@ impl TinyPar {
         let h3_w = Packed::from_rows(&take("head.3.weight", 3 * D_MODEL)?, 3, D_MODEL);
         let h3_b = take("head.3.bias", 3)?;
 
-        Ok(TinyPar {
-            lang_list, tau_pp, tau_nl, emb_q4, emb_sc, lang_emb, in_w, in_b, in_nw, in_nb, pos_emb,
-            layers, h_nw, h_nb, h1_w, h1_b, h3_w, h3_b,
-        })
+        Ok(TinyPar { lang_list, tau_pp, tau_nl, emb_q4, emb_sc, lang_emb, in_w, in_b, in_nw, in_nb, pos_emb, layers, h_nw, h_nb, h1_w, h1_b, h3_w, h3_b })
     }
 
     /// Map a tinyasr language tag ("en", "zh-Hans", "uz-Latn", "ar-EG") to our lang_id (0 = unk).
@@ -721,24 +725,12 @@ pub(crate) struct ParaState {
 
 impl ParaState {
     pub(crate) fn new() -> ParaState {
-        ParaState {
-            hist_sents: Vec::new(),
-            para_sents: 0,
-            para_chars: 0,
-            total_chars: 0,
-            prev_ended: true,
-        }
+        ParaState { hist_sents: Vec::new(), para_sents: 0, para_chars: 0, total_chars: 0, prev_ended: true }
     }
 
     /// Format a piece of words `ws` using `para`, with multiple upcoming lookahead sentences (`lookahead_sents`)
     /// for full bidirectional context.
-    pub(crate) fn format_piece(
-        &mut self,
-        para: &TinyPar,
-        ws: Vec<Word>,
-        lookahead_sents: &[String],
-        lang_code: &str,
-    ) -> Vec<Word> {
+    pub(crate) fn format_piece(&mut self, para: &TinyPar, ws: Vec<Word>, lookahead_sents: &[String], lang_code: &str) -> Vec<Word> {
         let sent_pieces = split_into_sentences(ws);
         if sent_pieces.is_empty() {
             return Vec::new();
@@ -835,12 +827,7 @@ impl ParaState {
             } else {
                 self.para_sents = 1;
                 self.para_chars = sent_chars;
-                out.push(Word {
-                    text: String::from(if brk == 2 { "\n\n" } else { "\n" }),
-                    start,
-                    end: start,
-                    join: true,
-                });
+                out.push(Word { text: String::from(if brk == 2 { "\n\n" } else { "\n" }), start, end: start, join: true });
                 for (wi, mut w) in sp.into_iter().enumerate() {
                     if wi == 0 {
                         w.join = true;
@@ -952,12 +939,7 @@ impl TinyPar {
         for (idx, ws) in non_empty.into_iter().enumerate() {
             if idx > 0 && preds[idx] != 0 {
                 let st = ws[0].start;
-                out.push(Word {
-                    text: String::from(if preds[idx] == 2 { "\n\n" } else { "\n" }),
-                    start: st,
-                    end: st,
-                    join: true,
-                });
+                out.push(Word { text: String::from(if preds[idx] == 2 { "\n\n" } else { "\n" }), start: st, end: st, join: true });
                 for (wi, mut w) in ws.into_iter().enumerate() {
                     if wi == 0 {
                         w.join = true;
@@ -1032,11 +1014,7 @@ mod tests {
         let p = "/home/uriel/projects/voice/tinypar_v5_q4g64.tpar";
         let Ok(bytes) = std::fs::read(p) else { return };
         let m = TinyPar::from_bytes(&bytes).expect("load TPAR4");
-        let mk = |s: &str| -> Vec<Word> {
-            s.split_whitespace()
-                .map(|w| Word { text: String::from(w), start: 0.0, end: 0.1, join: false })
-                .collect()
-        };
+        let mk = |s: &str| -> Vec<Word> { s.split_whitespace().map(|w| Word { text: String::from(w), start: 0.0, end: 0.1, join: false }).collect() };
         // Simulate a long speech where piece 4 is cut mid-sentence after "вы" (no terminal punctuation)
         // and piece 5 continues with "пользуетесь, да, там ежедневно этим."
         let pieces = vec![
@@ -1056,17 +1034,11 @@ mod tests {
             out_stream.extend(st.format_piece(&m, pc.clone(), &la_sents, "ru"));
         }
         let joined_stream = out_stream.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
-        assert!(
-            joined_stream.contains("если вы пользуетесь,"),
-            "streaming mode broke mid-sentence: {joined_stream}"
-        );
+        assert!(joined_stream.contains("если вы пользуетесь,"), "streaming mode broke mid-sentence: {joined_stream}");
         // 2. Batch TinyPar::format_all (live finish mode)
         let out_batch = m.format_all(pieces, "ru");
         let joined_batch = out_batch.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
-        assert!(
-            joined_batch.contains("если вы пользуетесь,"),
-            "batch mode broke mid-sentence: {joined_batch}"
-        );
+        assert!(joined_batch.contains("если вы пользуетесь,"), "batch mode broke mid-sentence: {joined_batch}");
         // 3. Ellipsis and lowercase-after-dot must not split sentences
         assert!(!is_sent_end("ну..."));
         assert!(!is_sent_end("ну…"));

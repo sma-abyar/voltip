@@ -36,3 +36,10 @@ See git diff --stat. This file is updated at each verified milestone.
 - All three Persian models loaded and flushed on CPU; public Persian WAV produced partials and commits before EOF in the standalone native harness.
 - Core/IPC and real adapter tests and release packaging still in progress.
 - Optional Persian normalization and digit presets reuse the existing configurable offline rules pipeline.
+
+## Native streaming milestone
+- All three real model pairs passed batch and live adapter tests after the reproduced pause-commit defect was fixed with native Silero VAD; the before-finish assertion was retained.
+- Core: 786/786 passed with reduced concurrency, no assertion/budget changes. ASR: 52/52. Windows clipboard-format round trip: passed (fake keystroke, original clipboard restored).
+- Persian, English and mixed public audio passed actual executable CPU transcription with unusable proxies.
+- First release and NSIS build succeeded. Final source-including package is being rebuilt with the VAD fix.
+- See TESTING_BENCHMARKS.md for observed timings, exact scope and unperformed manual tests.

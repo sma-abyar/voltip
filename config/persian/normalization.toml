@@ -26,13 +26,13 @@ enabled = true
 [[rule]]
 name = "Persian: comma after Persian letter"
 kind = "regex"
-pattern = '([آ-ی]),'
+pattern = '([آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی]),'
 replacement = "$1،"
 enabled = false
 
 [[rule]]
 name = "Persian: question mark after Persian letter"
 kind = "regex"
-pattern = '([آ-ی])\?'
+pattern = '([آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\?'
 replacement = "$1؟"
 enabled = false

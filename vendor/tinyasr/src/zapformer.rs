@@ -147,16 +147,7 @@ struct ZapEmbed {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn conv3_swash<const CIN: usize>(
-    x: &[f32],
-    t: usize,
-    f: usize,
-    lin: &Linear,
-    st: usize,
-    sf: usize,
-    pf: usize,
-    pad: usize,
-) -> (Vec<f32>, usize, usize) {
+fn conv3_swash<const CIN: usize>(x: &[f32], t: usize, f: usize, lin: &Linear, st: usize, sf: usize, pf: usize, pad: usize) -> (Vec<f32>, usize, usize) {
     let cin = CIN;
     let to = (t - 3) / st + 1;
     let fo = (f + 2 * pf - 3) / sf + 1;
@@ -243,10 +234,7 @@ impl ZapEmbed {
                     let (f0, f1) = (3usize.saturating_sub(f), 7.min(FW + 3 - f));
                     let tap = |dt: usize, df: usize| {
                         let ff = f + df - 3;
-                        (
-                            &self.dw_w[(dt * 7 + df) * C3..(dt * 7 + df + 1) * C3],
-                            &rows[(i + dt) * row + ff * C3..(i + dt) * row + (ff + 1) * C3],
-                        )
+                        (&self.dw_w[(dt * 7 + df) * C3..(dt * 7 + df + 1) * C3], &rows[(i + dt) * row + ff * C3..(i + dt) * row + (ff + 1) * C3])
                     };
                     taps(a, Some(&self.dw_b), (0..7).flat_map(|dt| (f0..f1).map(move |df| (dt, df))).map(|(dt, df)| tap(dt, df)));
                 }
@@ -345,8 +333,8 @@ impl ZapFfn {
 
 struct ZapConv {
     in_proj: Linear,
-    dw_w: Vec<f32>, // kernel x dim (tap-major)
-    wm_w: Vec<f32>, // dim
+    dw_w: Vec<f32>,   // kernel x dim (tap-major)
+    wm_w: Vec<f32>,   // dim
     out_proj: Linear, // ActivationAndLinear(SiLU)
     dim: usize,
     kernel: usize,
@@ -460,7 +448,7 @@ impl ZapAttn {
         x_vg: &[f32],
         t: usize,
         dim: usize,
-        basis: &[f32], // (2*t - 1) x (2*NUM_FREQS)
+        basis: &[f32],  // (2*t - 1) x (2*NUM_FREQS)
         chunk_s: usize, // 0 = full context, >0 = chunk size at this stack's rate
         left_chunks: usize,
     ) -> Vec<f32> {
@@ -616,15 +604,7 @@ struct ZapLayer {
 }
 
 impl ZapLayer {
-    fn forward(
-        &self,
-        src: &mut [f32],
-        t: usize,
-        dim: usize,
-        basis: &[f32],
-        chunk_s: usize,
-        left_chunks: usize,
-    ) {
+    fn forward(&self, src: &mut [f32], t: usize, dim: usize, basis: &[f32], chunk_s: usize, left_chunks: usize) {
         let src_orig = copy(src);
 
         // ff1
@@ -723,11 +703,7 @@ impl ZapEncoder {
     pub(crate) fn load(w: &mut Tensors) -> R<Self> {
         let ns = w.c("n_stacks", 1, 16)?;
         let d0 = w.c("encoder_dim.0", 4, 4096)?;
-        let out_ds = if w.cfg.contains_key("output_downsampling_factor") {
-            w.c("output_downsampling_factor", 1, 16)?
-        } else {
-            2
-        };
+        let out_ds = if w.cfg.contains_key("output_downsampling_factor") { w.c("output_downsampling_factor", 1, 16)? } else { 2 };
         let enc_dim = d0.checked_mul(out_ds).ok_or(SHAPE)?;
 
         let mut stacks = Vec::with_capacity(ns);
@@ -768,10 +744,7 @@ impl ZapEncoder {
                 let ff1 = ZapFfn::load(w, &format!("{p}.feed_forward1"), dim)?;
                 let attn = ZapAttn::load(w, &format!("{p}.self_attn"), dim, heads, qd, pd, vd)?;
                 let (conv, ff2) = if kernel > 0 {
-                    (
-                        Some(ZapConv::load(w, &format!("{p}.conv_module"), dim, kernel)?),
-                        Some(ZapFfn::load(w, &format!("{p}.feed_forward2"), dim)?),
-                    )
+                    (Some(ZapConv::load(w, &format!("{p}.conv_module"), dim, kernel)?), Some(ZapFfn::load(w, &format!("{p}.feed_forward2"), dim)?))
                 } else {
                     (None, None)
                 };
