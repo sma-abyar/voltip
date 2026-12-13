@@ -871,6 +871,9 @@ export function previewSourceName(
 /** Catalogue id → dictionary sub-key (`model.name.<key>` / `model.description.<key>`): the two
  *  GGUF ids carry a dot, which the dot-joined message paths cannot hold, so they map to `0_6b`. */
 const MODEL_KEYS = {
+  "shenava-rizeh-v1.6": "shenava-rizeh-v1_6",
+  "shenava-rizeh-v1.5": "shenava-rizeh-v1_5",
+  "tinyasr-en-fa": "tinyasr-en-fa",
   "qwen3-asr-0.6b": "qwen3-asr-0_6b",
   "qwen3-asr-1.7b": "qwen3-asr-1_7b",
   "sense-voice-small": "sense-voice-small",

@@ -2208,6 +2208,7 @@ export const en: Messages = {
       transcribe_cpp: "transcribe.cpp",
       sense_voice: "SenseVoice",
       paraformer: "Paraformer",
+      tiny_asr: "TinyASR (CPU)",
       zipformer_streaming: "Zipformer streaming",
       silero_vad: "Silero VAD",
     },
@@ -2220,6 +2221,9 @@ export const en: Messages = {
       auxiliary: "Auxiliary",
     },
     family: {
+      "shenava-rizeh-v1_6": "Shenava Rizeh v1.6",
+      "shenava-rizeh-v1_5": "Shenava Rizeh v1.5",
+      "tinyasr-en-fa": "TinyASR Persian / English",
       "qwen3-asr-0_6b": "Qwen3-ASR 0.6B",
       "qwen3-asr-1_7b": "Qwen3-ASR 1.7B",
       "sense-voice-small": "SenseVoice Small",
@@ -2228,6 +2232,9 @@ export const en: Messages = {
       medasr: "MedASR",
     },
     name: {
+      "shenava-rizeh-v1_6": "Shenava Rizeh v1.6",
+      "shenava-rizeh-v1_5": "Shenava Rizeh v1.5",
+      "tinyasr-en-fa": "TinyASR Persian / English",
       "qwen3-asr-0_6b": "Balanced",
       "qwen3-asr-1_7b": "Accurate",
       "sense-voice-small": "Light",
@@ -2236,6 +2243,12 @@ export const en: Messages = {
       medasr: "Medical dictation",
     },
     description: {
+      "shenava-rizeh-v1_6":
+        "Offline Persian and English on CPU. Supports live finalized-segment insertion.",
+      "shenava-rizeh-v1_5":
+        "Offline Persian and English on CPU. Supports live finalized-segment insertion.",
+      "tinyasr-en-fa":
+        "Offline Persian and English on CPU. Supports live finalized-segment insertion.",
       "qwen3-asr-0_6b":
         "Recommended; Qwen3-ASR 0.6B, 30 languages detected automatically, punctuation built in; 690 MB",
       "qwen3-asr-1_7b":

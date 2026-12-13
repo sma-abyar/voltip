@@ -12,6 +12,8 @@ build = "build.rs"
 workspace = true
 
 [dependencies]
+tinyasr.workspace = true
+flate2.workspace = true
 async-trait.workspace = true
 # The streaming model comes as one tar.bz2 from the sherpa-onnx release (docs/dictation.md §29.12),
 # unpacked in Rust: bzip2's default backend is libbz2-rs-sys, a Rust port of libbzip2 (no C).

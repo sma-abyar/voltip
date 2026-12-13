@@ -135,7 +135,9 @@ pub struct Manifest {
 /// Where a model's files may be fetched from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// `<base>/<repo>/<file>` (a plain mirror of the repo trees): every model, file by file, except
+    /// Pinned official TinyASR files, served directly by GitHub.
+    TinyAsr,
+    /// `<base>/<repo>/<file>` (a plain mirror of the repo trees): file by file, except TinyASR and
     /// one under terms ([`ModelEntry::terms`], docs/dictation.md §10.10), which comes only from its
     /// public sources.
     Base(String),
@@ -151,9 +153,15 @@ impl Source {
     /// The URL of `file` of `entry` at this source, when it serves the model file by file.
     pub fn file_url(&self, entry: &ModelEntry, file: &str) -> Option<String> {
         match self {
-            Self::Base(base) if entry.terms.is_none() => Some(format!("{}/{}/{file}", base.trim_end_matches('/'), entry.repo)),
+            Self::TinyAsr if entry.repo == "dkaraush/tinyasr" => {
+                Some(format!("https://raw.githubusercontent.com/dkaraush/tinyasr/70ba462fabf7683f1da0252f8223a94396aca4f6/models/{file}"))
+            }
+            Self::HfResolve(_) if entry.repo == "dkaraush/tinyasr" => None,
+            Self::Base(base) if entry.terms.is_none() && entry.engine != crate::catalogue::Engine::TinyAsr => {
+                Some(format!("{}/{}/{file}", base.trim_end_matches('/'), entry.repo))
+            }
             Self::HfResolve(base) if entry.package.is_none() => Some(format!("{}/{}/resolve/main/{file}", base.trim_end_matches('/'), entry.repo)),
-            Self::Base(_) | Self::HfResolve(_) | Self::Release(_) => None,
+            Self::TinyAsr | Self::Base(_) | Self::HfResolve(_) | Self::Release(_) => None,
         }
     }
 
@@ -165,13 +173,14 @@ impl Source {
         }
     }
 
-    /// The documented order: the build's mirror (if any), huggingface.co, hf-mirror.com, the
+    /// The documented order: the build's mirror (if any), TinyASR, huggingface.co, hf-mirror.com, the
     /// GitHub releases.
     pub fn defaults() -> Vec<Self> {
-        let mut sources = Vec::with_capacity(4);
+        let mut sources = Vec::with_capacity(5);
         if let Some(base) = option_env!("VOLTIP_MODEL_BASE_URL").map(str::trim).filter(|b| !b.is_empty()) {
             sources.push(Self::Base(base.to_owned()));
         }
+        sources.push(Self::TinyAsr);
         sources.push(Self::HfResolve("https://huggingface.co".into()));
         sources.push(Self::HfResolve("https://hf-mirror.com".into()));
         sources.push(Self::Release(release_base().to_owned()));
@@ -432,10 +441,10 @@ impl ModelStore {
         state
     }
 
-    /// Where `file` of `entry` can be downloaded by hand: the Hugging Face sources in their order.
+    /// Where `file` of `entry` can be downloaded by hand: the public sources in their order.
     /// A build's own mirror (`Source::Base`) is a host the interface never shows.
     pub fn public_urls(&self, entry: &ModelEntry, file: &str) -> Vec<String> {
-        self.sources.iter().filter(|s| matches!(s, Source::HfResolve(_))).filter_map(|s| s.file_url(entry, file)).collect()
+        self.sources.iter().filter(|s| matches!(s, Source::HfResolve(_) | Source::TinyAsr)).filter_map(|s| s.file_url(entry, file)).collect()
     }
 
     /// The auxiliary entries that are not installed yet.
@@ -1266,6 +1275,11 @@ mod tests {
             vec![Source::Base("https://mirror.example.test".into()), Source::HfResolve("https://huggingface.co".into())],
         );
         assert_eq!(store.public_urls(med, "medasr-Q8_0.gguf"), ["https://huggingface.co/handy-computer/medasr-gguf/resolve/main/medasr-Q8_0.gguf"]);
+        let tiny = crate::entry("tinyasr-en-fa").unwrap();
+        let urls = ModelStore::new(std::env::temp_dir()).public_urls(tiny, "en-fa.tzf.gz");
+        assert_eq!(urls.len(), 1);
+        assert!(urls[0].ends_with("/models/en-fa.tzf.gz"));
+        assert!(Source::Base("https://mirror.example.test".into()).file_url(tiny, "en-fa.tzf.gz").is_none());
         let defaults = Source::defaults();
         let public: Vec<&Source> = defaults.iter().rev().take(3).collect();
         assert_eq!(public[2], &Source::HfResolve("https://huggingface.co".into()), "huggingface.co before its mirror");
@@ -1274,7 +1288,7 @@ mod tests {
         assert_eq!(RELEASE_BASE_URL, "https://github.com");
         assert_eq!(release_base(), option_env!("VOLTIP_MODEL_RELEASE_BASE_URL").map_or(RELEASE_BASE_URL, str::trim));
         assert_eq!(MODEL_RELEASE_BASE_URL_ENV, "VOLTIP_MODEL_RELEASE_BASE_URL");
-        assert!(defaults.len() == 3 || matches!(defaults[0], Source::Base(_)), "an optional build mirror comes first");
+        assert!(defaults.len() == 4 || matches!(defaults[0], Source::Base(_)), "an optional build mirror comes first");
         assert_eq!(MODEL_BASE_URL_ENV, "VOLTIP_MODEL_BASE_URL");
         assert_eq!(redact("https://h.test/a/b?token=x"), "https://h.test/a/b");
         assert_eq!(hex_lower(&[0, 255, 16]), "00ff10");

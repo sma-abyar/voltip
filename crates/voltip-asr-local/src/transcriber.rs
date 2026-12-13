@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use parking_lot::Mutex;
 pub use voltip_core::dictation::LocalFailure;
-use voltip_core::dictation::{AsrNote, DictationError, Transcriber, Transcript};
+use voltip_core::dictation::{AsrNote, DictationError, StreamingSession, StreamingTranscriber, Transcriber, Transcript};
 
 use crate::catalogue::{CATALOGUE, Engine, ModelEntry};
 use crate::compute::{Compute, LocalDevice};
@@ -157,6 +157,11 @@ impl Drop for AbortOnDrop {
 
 /// A loaded recogniser: one model, one language setting.
 pub trait Recognizer: Send {
+    /// Sessions share the immutable model so the lease can return immediately.
+    fn open_stream(&self) -> Result<Box<dyn StreamingSession>, DictationError> {
+        Err(DictationError::Asr("本地模型不支持实时识别".into()))
+    }
+
     /// Recognise mono PCM samples in `-1.0..=1.0` at `sample_rate` Hz (resampled inside when
     /// not 16 kHz). Returns the text, untrimmed. `abort` is set when the take is cancelled: a
     /// recogniser that can stop between decode steps stops ([`LocalFailure::Aborted`]); one that
@@ -185,6 +190,7 @@ pub struct DefaultLoader;
 impl RecognizerLoader for DefaultLoader {
     fn load(&self, entry: &ModelEntry, dir: &Path, language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
         match entry.engine {
+            Engine::TinyAsr => crate::tiny::TinyLoader.load(entry, dir, language, compute),
             Engine::TranscribeCpp => GgufLoader.load(entry, dir, language, compute),
             Engine::SenseVoice | Engine::Paraformer => SherpaLoader.load(entry, dir, language, compute),
             Engine::ZipformerStreaming => Err(format!("{}: 实时预览模型不能识别整段录音", entry.id)),
@@ -383,6 +389,26 @@ impl LocalTranscriber {
             .ok()
     }
 
+    fn job(&self, language: Option<&str>) -> Result<Job, DictationError> {
+        let entry = self.entry()?;
+        let dir = self.root.join(entry.id);
+        if !store::is_installed(&dir, entry) {
+            return Err(DictationError::Asr(format!("本地模型未下载：{}", entry.name)));
+        }
+        Ok(Job {
+            shared: self.shared.clone(),
+            loader: self.loader.clone(),
+            entry,
+            dir,
+            language: language_for(entry.engine, language).map(str::to_owned),
+            compute: self.compute.clone(),
+            vad: self.vad_trim.then(|| self.vad.clone()),
+            pieces_vad: self.vad.clone(),
+            lock_wait: self.lock_wait,
+            abort: Abort::new(),
+        })
+    }
+
     fn entry(&self) -> Result<&'static ModelEntry, DictationError> {
         self.catalogue.iter().find(|e| e.id == self.selected).ok_or_else(|| DictationError::Asr(format!("本地模型不在目录中：{}", self.selected)))
     }
@@ -536,8 +562,29 @@ impl Job {
     }
 }
 
+struct LocalStream(LocalTranscriber);
+
+impl StreamingTranscriber for LocalStream {
+    fn open(&self, language: Option<&str>) -> Result<Box<dyn StreamingSession>, DictationError> {
+        let job = self.0.job(language)?;
+        let compute = job.shared.gpu.lock().compute(&job.compute);
+        let key = Key { id: job.entry.id.to_owned(), language: job.language.clone(), compute };
+        let mut lease = job.lease(&key).map_err(|f| DictationError::LocalFailed { failure: f.error.kind, detail: f.error.message })?;
+        lease.recognizer().ok_or_else(|| DictationError::Asr("本地模型未加载".into()))?.open_stream()
+    }
+
+    fn warm(&self) {
+        self.0.warm(None);
+    }
+}
+
 #[async_trait]
 impl Transcriber for LocalTranscriber {
+    fn streaming(&self, _glossary: &[String]) -> Option<Arc<dyn StreamingTranscriber>> {
+        let entry = self.entry().ok()?;
+        (entry.engine.is_offline() && entry.is_streaming()).then(|| Arc::new(LocalStream(self.clone())) as Arc<dyn StreamingTranscriber>)
+    }
+
     fn warm(&self, language: Option<&str>) {
         // The thread is detached: nothing waits for a warm-up.
         drop(self.warm_up(language));
@@ -548,27 +595,12 @@ impl Transcriber for LocalTranscriber {
     /// SenseVoice / Paraformer have no hotwords); the dictionary corrects their text afterwards.
     async fn transcribe(&self, wav: &[u8], language: Option<&str>, _glossary: &[String]) -> Result<Transcript, DictationError> {
         let started = Instant::now();
-        let entry = self.entry()?;
-        let dir = self.root.join(entry.id);
-        if !store::is_installed(&dir, entry) {
-            return Err(DictationError::Asr(format!("本地模型未下载：{}", entry.name)));
-        }
+        let job = self.job(language)?;
+        let entry = job.entry;
         let (samples, sample_rate) = decode_wav(wav).map_err(DictationError::Asr)?;
         if samples.is_empty() {
             return Err(DictationError::NoSpeech);
         }
-        let job = Job {
-            shared: self.shared.clone(),
-            loader: self.loader.clone(),
-            entry,
-            dir,
-            language: language_for(entry.engine, language).map(str::to_owned),
-            compute: self.compute.clone(),
-            vad: self.vad_trim.then(|| self.vad.clone()),
-            pieces_vad: self.vad.clone(),
-            lock_wait: self.lock_wait,
-            abort: Abort::new(),
-        };
         // A take cancelled meanwhile drops this future: the recognition is asked to stop.
         let mut guard = AbortOnDrop(Some(job.abort.clone()));
         let outcome = tokio::task::spawn_blocking(move || job.run(samples, sample_rate)).await;
@@ -606,10 +638,10 @@ pub fn pad_to_min(samples: &mut Vec<f32>, sample_rate: u32) {
 /// The language the recogniser is told: SenseVoice takes one of its five codes (anything else is
 /// `auto`); Paraformer takes nothing; of the transcribe.cpp models, the Qwen3 ones detect the
 /// language themselves and refuse a hint, and MedASR knows English only and takes none either
-/// (transcribe.cpp upstream); the streaming model has no language switch.
+/// (transcribe.cpp upstream); TinyASR recognises all languages in the selected model.
 pub fn language_for(engine: Engine, hint: Option<&str>) -> Option<&'static str> {
     match engine {
-        Engine::Paraformer | Engine::TranscribeCpp | Engine::ZipformerStreaming | Engine::SileroVad => None,
+        Engine::Paraformer | Engine::TranscribeCpp | Engine::ZipformerStreaming | Engine::SileroVad | Engine::TinyAsr => None,
         Engine::SenseVoice => Some(match hint.map(|h| h.trim().to_ascii_lowercase()).as_deref() {
             Some("zh") | Some("zh-cn") | Some("zh-hans") => "zh",
             Some("en") => "en",

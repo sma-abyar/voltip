@@ -815,13 +815,13 @@ pub struct ResolvedEngines {
     pub vad_trim: bool,
     /// `EngineSettings.chinese_script`.
     pub chinese_script: ChineseScript,
-    /// The library's streaming model (`capabilities` contains `streaming`), whatever the provider;
+    /// The library's preview-only model (`capabilities` contains `streaming`), whatever the provider;
     /// `None` when the library has none (or there is no library).
     pub streaming_model: Option<LocalModelRef>,
     /// The built-in recognition is in use and previews by decoding again
     /// ([`BuiltIn::asr_live_preview`]).
     pub cloud_preview: bool,
-    /// The remote recognition service in use is a realtime model ([`AsrProtocol::streams`]): it
+    /// The selected local or remote model streams (remote protocols use [`AsrProtocol::streams`]): it
     /// recognises while the take is spoken (docs/dictation.md §11.9).
     pub asr_streams: bool,
     /// `EngineSettings.local_device`.
@@ -1142,10 +1142,12 @@ impl ResolvedEngines {
                 Err((issue, model)) => (None, Some(issue), model),
             },
         };
-        let streaming_model = models.iter().find(|m| m.is_streaming()).map(LocalModelRef::of);
+        let offline = |m: &ModelState| m.capabilities.iter().any(|c| c == crate::CAPABILITY_OFFLINE);
+        let streaming_model = models.iter().find(|m| m.is_streaming() && !offline(m)).map(LocalModelRef::of);
         let providers = provider_statuses(settings, secrets, built_in, &local, asr_provider, llm_provider);
         let cloud_preview = asr_provider == ProviderId::Builtin && asr_remote.is_some() && built_in.asr_live_preview;
-        let asr_streams = asr_remote.as_ref().is_some_and(|r| AsrProtocol::resolve(asr_provider, &r.url, &r.model).streams());
+        let asr_streams = asr_remote.as_ref().is_some_and(|r| AsrProtocol::resolve(asr_provider, &r.url, &r.model).streams())
+            || (asr_provider == ProviderId::Local && local.installed && models.iter().any(|m| m.id == local.id && offline(m) && m.is_streaming()));
         let asr_primary = match (&local_model, &asr_remote) {
             (Some(local), _) => local.installed.then(|| Primary { key: local_key(&local.id), local: true }),
             (None, Some(remote)) => Some(Primary { key: quota_key(ServiceKind::Asr, asr_provider, remote), local: false }),
@@ -3249,5 +3251,30 @@ mod tests {
         assert_eq!(serde_json::to_value(&custom).unwrap()["done_dwell_ms"], serde_json::json!(500));
         let resolved = ResolvedEngines::resolve(&custom, &UserSecrets::default(), &BuiltIn::EMPTY);
         assert_eq!(resolved.done_dwell_ms, 500);
+    }
+
+    #[test]
+    fn selected_dual_capability_model_uses_its_own_native_stream_with_preview_disabled() {
+        let mut models = library(true);
+        models.truncate(1);
+        models[0].capabilities.push(crate::CAPABILITY_STREAMING.into());
+        for mode in [OutputMode::WholeTake, OutputMode::StreamingFinal, OutputMode::LiveInject] {
+            let settings = EngineSettings {
+                asr_provider: ProviderId::Local,
+                local_model: Some(models[0].id.clone()),
+                local_preview: false,
+                provider_preview: false,
+                refine_enabled: false,
+                output_mode: mode,
+                ..EngineSettings::default()
+            };
+            let resolved = ResolvedEngines::resolve_with_models(&settings, &UserSecrets::default(), &BUILT, &models);
+            assert!(resolved.asr_remote.is_none());
+            assert!(resolved.asr_streams && resolved.live_ready());
+            assert!(resolved.streaming_model.is_none(), "a recognition model must not become a secondary preview");
+            assert_eq!(resolved.live_source(), Some(LiveSource::Stream));
+            assert_eq!(resolved.effective_output_mode(), if mode == OutputMode::WholeTake { OutputMode::StreamingFinal } else { mode });
+            assert_eq!(resolved.status().asr_provider, ProviderId::Local);
+        }
     }
 }

@@ -37,7 +37,7 @@ pub const GPU_STRIKE_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// two for sherpa-onnx, so the take after a cancelled one runs on a second instance at once.
 pub fn cap(engine: Engine) -> usize {
     match engine {
-        Engine::TranscribeCpp => 1,
+        Engine::TranscribeCpp | Engine::TinyAsr => 1,
         Engine::SenseVoice | Engine::Paraformer | Engine::ZipformerStreaming | Engine::SileroVad => 2,
     }
 }

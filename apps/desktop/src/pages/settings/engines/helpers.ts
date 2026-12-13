@@ -171,7 +171,7 @@ export function offlineModelsByTier(models: readonly ModelState[]): ModelState[]
 
 /** The live-preview model (`capabilities: ["streaming"]`); `undefined` on a core without one. */
 export function streamingModel(models: readonly ModelState[]): ModelState | undefined {
-  return models.find((m) => isStreamingModel(m));
+  return models.find((m) => isStreamingModel(m) && !isRecognitionModel(m));
 }
 
 /** What the 实时预览 block says (docs/dictation.md §11.10): whose words the pill shows (`showing`,

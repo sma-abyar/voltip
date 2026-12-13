@@ -1,4 +1,5 @@
 import {
+  type ModelState,
   type ProviderId,
   type ServiceKind,
   createTranslator,
@@ -1957,6 +1958,11 @@ describe("Settings · 语音模型 / AI 模型（服务商卡片）", () => {
       "paraformer-zh",
     ]);
     expect(streamingModel(shuffled)?.id).toBe(MOCK_STREAMING_MODEL_ID);
+    const [first] = shuffled;
+    if (!first) throw new Error("expected a recognition model");
+    const native: ModelState = { ...first, capabilities: ["offline", "streaming"] };
+    expect(streamingModel([native])).toBeUndefined();
+    expect(offlineModelsByTier([native])).toEqual([native]);
     expect(streamingModel([])).toBeUndefined();
     expect(offlineModelsByTier([])).toEqual([]);
     // docs/dictation.md section 11.10: whose words the pill shows, or why it shows none.

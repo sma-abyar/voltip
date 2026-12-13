@@ -44,7 +44,9 @@ impl RecognizerLoader for SherpaLoader {
             Engine::Paraformer => {
                 config.model_config.paraformer = OfflineParaformerModelConfig { model: Some(model) };
             }
-            Engine::TranscribeCpp | Engine::ZipformerStreaming | Engine::SileroVad => return Err(format!("{}: not a sherpa-onnx offline model", entry.id)),
+            Engine::TinyAsr | Engine::TranscribeCpp | Engine::ZipformerStreaming | Engine::SileroVad => {
+                return Err(format!("{}: not a sherpa-onnx offline model", entry.id));
+            }
         }
         // `create` returns `None` when the model files cannot be loaded (bad file, unsupported
         // opset, out of memory); sherpa-onnx logs the reason itself.

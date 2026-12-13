@@ -6919,6 +6919,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyasr"
+version = "0.1.0"
+source = "git+https://github.com/dkaraush/tinyasr?rev=70ba462fabf7683f1da0252f8223a94396aca4f6#70ba462fabf7683f1da0252f8223a94396aca4f6"
+
+[[package]]
 name = "tinystr"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7696,6 +7701,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "bzip2 0.6.1",
+ "flate2",
  "fs4",
  "hound",
  "parking_lot 0.13.0",
@@ -7709,6 +7715,7 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.21",
+ "tinyasr",
  "tokio",
  "tracing",
  "transcribe-cpp",

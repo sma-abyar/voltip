@@ -57,6 +57,7 @@ unwrap_used = "warn"
 expect_used = "warn"
 
 [workspace.dependencies]
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "70ba462fabf7683f1da0252f8223a94396aca4f6", version = "=0.1.0" }
 # Multi-pattern literal matching for the personal dictionary and the literal replacement rules
 # (docs/dictation.md §16); already in the graph through `regex`.
 aho-corasick = "=1.1.5"
@@ -270,3 +271,7 @@ strip = false
 # the units. Every other package keeps the single unit above.
 [profile.release.package.voltip-server]
 codegen-units = 16
+
+# Keep CPU inference usable during development and real-model tests.
+[profile.dev.package.tinyasr]
+opt-level = 3

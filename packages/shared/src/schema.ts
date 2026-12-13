@@ -2789,6 +2789,7 @@ export type ProbeReport = z.infer<typeof probeReportSchema>;
  *  the Qwen3-ASR GGUF tiers, sherpa-onnx for the light tiers and the streaming preview; `silero_vad`
  *  is the auxiliary voice-activity model behind `vad_trim` (§12). */
 export const MODEL_ENGINES = [
+  "tiny_asr",
   "transcribe_cpp",
   "sense_voice",
   "paraformer",

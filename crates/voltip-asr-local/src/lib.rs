@@ -41,6 +41,7 @@ pub mod segmenter;
 mod sherpa;
 pub mod store;
 pub mod streaming;
+mod tiny;
 pub mod transcriber;
 pub mod vad;
 
