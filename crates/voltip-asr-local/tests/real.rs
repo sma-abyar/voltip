@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use voltip_asr_local::{
-    Abort, CATALOGUE_VERSION, Compute, DefaultLoader, LocalDevice, LocalStreamingTranscriber, LocalTranscriber, MANIFEST_FILE, Manifest, ModelEntry,
+    Abort, CATALOGUE_VERSION, Compute, DefaultLoader, LocalDevice, LocalStreamingTranscriber, LocalTranscriber, MANIFEST_FILE, Manifest, Model, ModelEntry,
     RecognizerLoader, TAIL_PADDING_SAMPLES, VadSegmenterFactory, VadTrimmer, entry, hardware, streaming_entry, vad_entry,
 };
 use voltip_core::dictation::{LIVE_CHUNK_SAMPLES, Segment, SegmenterFactory, StreamEvent, StreamingTranscriber, Transcriber};
@@ -919,7 +919,7 @@ async fn long_inputs_are_recognised_like_their_pieces(e: &'static ModelEntry, ro
     let once = hanzi(&t.transcribe(&sample_wav(), language, &[]).await.unwrap().text).chars().count();
     assert!(once >= 4, "the sample is recognised as Chinese ({once} characters)");
     let hint = voltip_asr_local::transcriber::language_for(e.engine, language);
-    let mut recognizer = DefaultLoader.load(e, &root.join(e.id), hint, &Compute::default()).unwrap();
+    let mut recognizer = DefaultLoader.load(&Model::from(e), &root.join(e.id), hint, &Compute::default()).unwrap();
     for seconds in [60, 121] {
         let (clip, repeats) = repeated_sample(seconds);
         let started = Instant::now();
@@ -983,7 +983,7 @@ fn real_a_loaded_gguf_model_leaves_its_file_free_to_move_and_delete() {
     // A link (or a copy): what is renamed and deleted below is never the input itself.
     stage(root.path(), e, |_| gguf.clone());
     let (samples, rate) = voltip_asr_local::decode_wav(&sample_wav()).unwrap();
-    let mut recognizer = DefaultLoader.load(e, &root.path().join(e.id), None, &Compute::default()).unwrap();
+    let mut recognizer = DefaultLoader.load(&Model::from(e), &root.path().join(e.id), None, &Compute::default()).unwrap();
     let first = recognizer.transcribe(rate, &samples, &Abort::new()).unwrap();
     let file = root.path().join(e.id).join(e.files()[0].name);
     let moved = file.with_extension("moved");

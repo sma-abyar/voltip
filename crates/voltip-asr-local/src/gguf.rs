@@ -14,10 +14,10 @@ use std::path::Path;
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler as _};
-use transcribe_cpp::{Backend, CancelToken, DeviceType, Model, ModelOptions, RunOptions, Session, SessionOptions};
+use transcribe_cpp::{Backend, CancelToken, DeviceType, Model as TranscribeModel, ModelOptions, RunOptions, Session, SessionOptions};
 
-use crate::catalogue::ModelEntry;
 use crate::compute::{Compute, GpuInfo, LocalDevice};
+use crate::model::Model;
 use crate::transcriber::{Abort, LocalFailure, RecognizeError, Recognizer, RecognizerLoader};
 
 /// The sample rate transcribe.cpp models take.
@@ -49,7 +49,7 @@ pub fn missing_cpu_features() -> Vec<&'static str> {
 }
 
 /// Why `entry` cannot run on a CPU missing `missing` (empty = it can).
-pub fn cpu_refusal(entry: &ModelEntry, missing: &[&str]) -> Option<String> {
+pub fn cpu_refusal(entry: &Model, missing: &[&str]) -> Option<String> {
     (!missing.is_empty()).then(|| {
         format!("此处理器缺少 {}，无法运行本地模型「{}」（需要 2013 年以后的 x86 处理器）；请改用「轻量」模型或云端识别", missing.join(" / "), entry.name)
     })
@@ -118,22 +118,22 @@ const CPU_ONLY: ModelOptions = load_options(Backend::Cpu, None);
 pub struct GgufLoader;
 
 impl RecognizerLoader for GgufLoader {
-    fn load(&self, entry: &ModelEntry, dir: &Path, _language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
+    fn load(&self, entry: &Model, dir: &Path, _language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
         if let Some(reason) = cpu_refusal(entry, &missing_cpu_features()) {
             return Err(reason);
         }
-        let Some(file) = entry.files().first() else { return Err(format!("{}: catalogue entry has no file", entry.id)) };
-        let path = dir.join(file.name);
+        let Some(file) = entry.primary_file() else { return Err(format!("{}: no GGUF file", entry.id)) };
+        let path = dir.join(&file.name);
         let options = model_options(compute).unwrap_or_else(|| {
             tracing::warn!(model = entry.id, gpu = ?compute.gpu, "no GPU this build can drive; running on the CPU");
             CPU_ONLY
         });
-        let model = match Model::load_with(&path, &options) {
+        let model = match TranscribeModel::load_with(&path, &options) {
             Ok(model) => model,
             // A GPU that does not initialise (driver, memory) must not take the recogniser with it.
             Err(e) if options != CPU_ONLY => {
                 tracing::warn!(model = entry.id, error = %e, "GPU load failed; running on the CPU");
-                Model::load_with(&path, &CPU_ONLY).map_err(|e| format!("transcribe.cpp could not load {}: {e}", entry.id))?
+                TranscribeModel::load_with(&path, &CPU_ONLY).map_err(|e| format!("transcribe.cpp could not load {}: {e}", entry.id))?
             }
             Err(e) => return Err(format!("transcribe.cpp could not load {}: {e}", entry.id)),
         };
@@ -244,10 +244,10 @@ mod tests {
     /// This host has them all; the refusal itself is checked on a synthetic list.
     #[test]
     fn regression_a_cpu_below_the_build_baseline_is_refused_with_a_reason() {
-        let entry = crate::catalogue::entry("qwen3-asr-0.6b").unwrap();
-        assert_eq!(cpu_refusal(entry, &[]), None);
-        let reason = cpu_refusal(entry, &["AVX2", "FMA"]).unwrap();
-        assert!(reason.contains("AVX2 / FMA") && reason.contains(entry.name) && reason.contains("轻量"), "{reason}");
+        let entry = Model::from(crate::catalogue::entry("qwen3-asr-0.6b").unwrap());
+        assert_eq!(cpu_refusal(&entry, &[]), None);
+        let reason = cpu_refusal(&entry, &["AVX2", "FMA"]).unwrap();
+        assert!(reason.contains("AVX2 / FMA") && reason.contains(entry.name.as_str()) && reason.contains("轻量"), "{reason}");
         #[cfg(target_arch = "x86_64")]
         assert!(missing_cpu_features().is_empty(), "the test host is below the baseline the packages need: {:?}", missing_cpu_features());
     }
@@ -317,8 +317,8 @@ mod tests {
     #[test]
     fn loading_from_an_empty_directory_fails_with_the_entry_name() {
         let dir = tempfile::tempdir().unwrap();
-        let entry = crate::catalogue::entry("qwen3-asr-0.6b").unwrap();
-        let Err(err) = GgufLoader.load(entry, dir.path(), None, &Compute::default()) else { panic!("loaded a model from an empty directory") };
+        let entry = Model::from(crate::catalogue::entry("qwen3-asr-0.6b").unwrap());
+        let Err(err) = GgufLoader.load(&entry, dir.path(), None, &Compute::default()) else { panic!("loaded a model from an empty directory") };
         assert!(err.contains("qwen3-asr-0.6b"), "{err}");
     }
 }

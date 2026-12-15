@@ -312,6 +312,9 @@ export const engineSettingsSchema = z.object({
    *  (`zipformer-stream-zh-en`) while the service gives none; only takes effect once that model is
    *  installed. On by default. */
   local_preview: z.boolean().default(true),
+  /** Model used for 本地模型预览 (catalogue id of a streaming-only model); absent = the bundled
+   *  preview model. Independent from `local_model` (dictation). */
+  local_preview_model: z.string().nullable().optional(),
   /** Output mode (docs/dictation.md §12); the streaming modes fall back to `whole_take` while the
    *  streaming model is missing (`EngineStatus.effective_output_mode` says which one runs). */
   output_mode: outputModeSchema.default("whole_take"),
@@ -2897,6 +2900,87 @@ export const modelTermsViewSchema = z.object({
 });
 export type ModelTermsView = z.infer<typeof modelTermsViewSchema>;
 
+/** What kind of source a user supplied for adding a model (`ModelSourceKind`). */
+export const MODEL_SOURCE_KINDS = [
+  "github_folder",
+  "github_file",
+  "github_raw",
+  "huggingface_folder",
+  "huggingface_file",
+  "local_folder",
+  "local_file",
+  "url",
+] as const;
+export const modelSourceKindSchema = z.enum(MODEL_SOURCE_KINDS);
+export type ModelSourceKind = z.infer<typeof modelSourceKindSchema>;
+
+/** One file a candidate would install (`PreviewFile`). */
+export const previewFileSchema = z.object({
+  name: z.string(),
+  size_bytes: z.number().nonnegative(),
+  source: z.string(),
+});
+export type PreviewFile = z.infer<typeof previewFileSchema>;
+
+/** One dependency a candidate also installs (`PreviewDependency`). */
+export const previewDependencySchema = z.object({
+  name: z.string(),
+  size_bytes: z.number().nonnegative(),
+  source: z.string(),
+  note: z.string(),
+});
+export type PreviewDependency = z.infer<typeof previewDependencySchema>;
+
+/** One model found at a user-supplied source (`SourceCandidate`). */
+export const sourceCandidateSchema = z.object({
+  key: z.string(),
+  name: z.string(),
+  engine: modelEngineSchema,
+  engine_options: z.array(modelEngineSchema).default(() => []),
+  tier: modelTierSchema,
+  capabilities: z.array(modelCapabilitySchema).default(() => []),
+  languages: z.array(z.string()).default(() => []),
+  description: z.string(),
+  files: z.array(previewFileSchema).default(() => []),
+  dependencies: z.array(previewDependencySchema).default(() => []),
+  total_bytes: z.number().nonnegative(),
+  existing_id: z.string().optional(),
+  terms: modelTermsViewSchema.optional(),
+});
+export type SourceCandidate = z.infer<typeof sourceCandidateSchema>;
+
+/** What a user-supplied model source offers (`ModelSourcePreview`). */
+export const modelSourcePreviewSchema = z.object({
+  source: z.string(),
+  kind: modelSourceKindSchema,
+  revision: z.string().optional(),
+  label: z.string(),
+  candidates: z.array(sourceCandidateSchema).default(() => []),
+});
+export type ModelSourcePreview = z.infer<typeof modelSourcePreviewSchema>;
+
+/** Where the add-model flow is (`ModelAddStatus`, tag `kind`). */
+export const modelAddStatusSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("idle") }),
+  z.object({ kind: z.literal("previewing") }),
+  z.object({ kind: z.literal("previewed") }),
+  z.object({ kind: z.literal("installing"), candidate: z.string() }),
+  z.object({ kind: z.literal("installed"), id: z.string() }),
+  z.object({ kind: z.literal("failed"), message: z.string() }),
+]);
+export type ModelAddStatus = z.infer<typeof modelAddStatusSchema>;
+
+/** The add-model flow as the settings page sees it (`ModelAddView`). */
+export const modelAddViewSchema = z.object({
+  source: z.string().default(""),
+  status: modelAddStatusSchema.default(() => ({ kind: "idle" as const })),
+  preview: modelSourcePreviewSchema.optional(),
+  progress: modelInstallStateSchema.optional(),
+  installed_id: z.string().optional(),
+});
+export type ModelAddView = z.infer<typeof modelAddViewSchema>;
+export const emptyModelAdd = (): ModelAddView => ({ source: "", status: { kind: "idle" } });
+
 /** One catalogue row plus its install state (`voltip_core::models::ModelState`, `UiState.models`). */
 export const modelStateSchema = z.object({
   id: z.string(),
@@ -3633,6 +3717,8 @@ export const uiStateSchema = z.object({
   models: z.array(modelStateSchema).default(() => []),
   /** Where that library is (§10.9); not available on the phone. */
   models_location: modelsLocationViewSchema.default(emptyModelsLocation),
+  /** The add-model flow (transient; absent while idle). */
+  model_add: modelAddViewSchema.default(emptyModelAdd),
   /** The automatic backups (§4.6.1); not available on the phone. */
   auto_backup: autoBackupViewSchema.default(emptyAutoBackup),
   /** The last 试识别 (§30.5); `null` before the first. */
@@ -3723,6 +3809,8 @@ export const uiEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("models"), models: z.array(modelStateSchema) }),
   /** Where the model library is, and a move of it, whole (§10.9). */
   modelsLocationViewSchema.extend({ type: z.literal("models_location") }),
+  /** The add-model flow, whole after every change. */
+  modelAddViewSchema.extend({ type: z.literal("model_add") }),
   /** The whole dictionary / rule list after every change (§16). */
   z.object({
     type: z.literal("dictionary"),
@@ -4140,6 +4228,12 @@ export interface CommandArgs {
   model_remove: { id: string };
   /** Install from files a person put into `dir` (docs/dictation.md §10); `models` events follow. */
   model_import: { id: string };
+  /** Read a model link or local path and list compatible speech models; `model_add` events follow. */
+  model_source_preview: { source: string };
+  /** Install one candidate from the current source preview; `model_add` and `models` events follow. */
+  model_source_install: { candidate: string; engine?: string; acceptTerms?: boolean };
+  /** Stop a running source preview or install. */
+  model_source_cancel: undefined;
   /** Open the model's directory (created when missing) in the file manager. */
   model_folder_open: { id: string };
   /** Open `files[file].urls[source]` in the browser; the shell takes the address from the core. */
@@ -4150,6 +4244,8 @@ export interface CommandArgs {
   /** Open the terms the model comes under (`terms`) or what they prohibit (`policy`) in the
    *  browser; the shell takes the address from the core's catalogue. */
   model_terms_open: { id: string; link: "terms" | "policy" };
+  /** Open the terms pages before a model under terms is installed from a source preview. */
+  model_terms_source_open: { terms: ModelTerms; link: "terms" | "policy" };
   /** 更改位置 (docs/dictation.md §10.9): the shell's folder dialog, titled `title`, then the move
    *  into the folder chosen; `false` when the dialog was closed. Progress and the end arrive as
    *  `models_location` events; the webview never names the folder. */
@@ -4388,6 +4484,7 @@ export type QueryCommand =
   | "model_folder_open"
   | "model_link_open"
   | "model_terms_open"
+  | "model_terms_source_open"
   | "models_location_choose"
   | "feedback_diagnostics"
   | "feedback_submit"
@@ -4451,6 +4548,7 @@ export const QUERY_COMMANDS: readonly QueryCommand[] = [
   "model_folder_open",
   "model_link_open",
   "model_terms_open",
+  "model_terms_source_open",
   "models_location_choose",
   "feedback_diagnostics",
   "feedback_submit",
@@ -4574,6 +4672,10 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
     case "models_location": {
       const { type: _type, ...models_location } = event;
       return { ...state, models_location };
+    }
+    case "model_add": {
+      const { type: _type, ...model_add } = event;
+      return { ...state, model_add };
     }
     case "auto_backup": {
       const { type: _type, ...auto_backup } = event;

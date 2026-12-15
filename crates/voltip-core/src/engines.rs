@@ -361,6 +361,10 @@ pub struct EngineSettings {
     /// the service gives none, or 服务商的实时文字 is off. Takes effect once the model is
     /// installed. Files written before it read `live_preview`, like `provider_preview`.
     pub local_preview: bool,
+    /// The model used for 本地模型预览; `None` = the bundled streaming preview model (or the first
+    /// streaming-only model in the library). Independent from `local_model` (dictation).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_preview_model: Option<String>,
     /// Output mode (docs/dictation.md §12); the two streaming modes only take effect when
     /// `live_ready`, otherwise a run behaves as `whole_take`.
     pub output_mode: OutputMode,
@@ -447,6 +451,7 @@ impl Default for EngineSettings {
             language: None,
             provider_preview: true,
             local_preview: true,
+            local_preview_model: None,
             output_mode: OutputMode::WholeTake,
             vad_trim: false,
             chinese_script: ChineseScript::Simplified,
@@ -1143,7 +1148,11 @@ impl ResolvedEngines {
             },
         };
         let offline = |m: &ModelState| m.capabilities.iter().any(|c| c == crate::CAPABILITY_OFFLINE);
-        let streaming_model = models.iter().find(|m| m.is_streaming() && !offline(m)).map(LocalModelRef::of);
+        let preview_only = |m: &ModelState| m.is_streaming() && !offline(m);
+        let streaming_model = trimmed(settings.local_preview_model.as_deref())
+            .and_then(|id| models.iter().find(|m| preview_only(m) && m.id == id).map(LocalModelRef::of))
+            .or_else(|| models.iter().find(|m| preview_only(m) && m.id == "zipformer-stream-zh-en").map(LocalModelRef::of))
+            .or_else(|| models.iter().find(|m| preview_only(m)).map(LocalModelRef::of));
         let providers = provider_statuses(settings, secrets, built_in, &local, asr_provider, llm_provider);
         let cloud_preview = asr_provider == ProviderId::Builtin && asr_remote.is_some() && built_in.asr_live_preview;
         let asr_streams = asr_remote.as_ref().is_some_and(|r| AsrProtocol::resolve(asr_provider, &r.url, &r.model).streams())

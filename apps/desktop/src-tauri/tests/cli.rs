@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use voltip_asr_local::{
-    Abort, CATALOGUE, CATALOGUE_VERSION, Capability, Compute, Engine, LocalDevice, LocalTranscriber, MANIFEST_FILE, Manifest, ModelEntry, ModelFile,
+    Abort, CATALOGUE, CATALOGUE_VERSION, Capability, Compute, Engine, LocalDevice, LocalTranscriber, MANIFEST_FILE, Manifest, Model, ModelEntry, ModelFile,
     ModelStore, RecognizeError, Recognizer, RecognizerLoader, Source, Tier, entry,
 };
 use voltip_core::dictation::fakes::speech_recording;
@@ -255,8 +255,8 @@ impl Recognizer for Echo {
 struct FakeLoader;
 
 impl RecognizerLoader for FakeLoader {
-    fn load(&self, entry: &ModelEntry, dir: &Path, _language: Option<&str>, _compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
-        assert!(dir.ends_with(entry.id));
+    fn load(&self, entry: &Model, dir: &Path, _language: Option<&str>, _compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
+        assert!(dir.ends_with(&entry.id));
         if entry.engine == Engine::ZipformerStreaming {
             return Err("streaming model".into());
         }
@@ -297,7 +297,7 @@ fn run_with(transcriber: &LocalTranscriber, path: &Path, json: bool, srt: Option
 struct TraditionalLoader;
 
 impl RecognizerLoader for TraditionalLoader {
-    fn load(&self, _entry: &ModelEntry, _dir: &Path, _language: Option<&str>, _compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
+    fn load(&self, _entry: &Model, _dir: &Path, _language: Option<&str>, _compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
         struct Traditional;
         impl Recognizer for Traditional {
             fn transcribe(&mut self, _sample_rate: u32, _samples: &[f32], _abort: &Abort) -> Result<String, RecognizeError> {

@@ -1585,6 +1585,13 @@ fn model_commands_are_registered_and_refused_without_a_library() {
             assert!(ev["message"].as_str().unwrap().contains("本地模型不可用"), "{cmd}: {ev}");
             assert!(invoke(webview, cmd, json!({})).is_err(), "{cmd}: the id is required");
         }
+        assert_eq!(invoke(webview, "model_source_preview", json!({ "source": "https://example.test/model.tzf" })), Ok(Value::Null));
+        let ev = wait_event(rx, "error (no library preview)", |e| e["type"] == "error");
+        assert!(ev["message"].as_str().unwrap().contains("本地模型不可用"), "{ev}");
+        assert!(invoke(webview, "model_source_preview", json!({})).is_err(), "the source is required");
+        assert_eq!(invoke(webview, "model_source_cancel", json!({})), Ok(Value::Null));
+        let ev = wait_event(rx, "error (no library cancel)", |e| e["type"] == "error");
+        assert!(ev["message"].as_str().unwrap().contains("没有正在进行的模型操作"), "{ev}");
         let local = json!({ "asr_provider": "local", "local_model": "sense-voice-small", "refine_enabled": true, "inject": "paste" });
         assert_eq!(invoke(webview, "settings_set_engines", json!({ "engines": local })), Ok(Value::Null));
         wait_event(rx, "error (local without library)", |e| e["type"] == "error" && e["message"].as_str().is_some_and(|m| m.contains("本地模型不可用")));
@@ -1619,7 +1626,17 @@ fn with_model_library_the_catalogue_is_listed_and_local_mode_reports_readiness()
             let st = wait_state(&webview, |s| s.identity.is_some() && !s.models.is_empty());
             assert_eq!(
                 st.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-                ["qwen3-asr-0.6b", "qwen3-asr-1.7b", "sense-voice-small", "paraformer-zh", "zipformer-stream-zh-en", "medasr"]
+                [
+                    "qwen3-asr-0.6b",
+                    "qwen3-asr-1.7b",
+                    "sense-voice-small",
+                    "paraformer-zh",
+                    "zipformer-stream-zh-en",
+                    "medasr",
+                    "tinyasr-en-fa",
+                    "shenava-rizeh-v1.5",
+                    "shenava-rizeh-v1.6"
+                ]
             );
             assert!(st.models.iter().all(|m| m.state == ModelInstallState::NotInstalled && !m.active));
             assert!(st.models[0].recommended);
@@ -2364,6 +2381,7 @@ fn command_list_matches_the_handlers_the_typescript_contract_and_the_fixtures() 
             "model_folder_open",
             "model_link_open",
             "model_terms_open",
+            "model_terms_source_open",
             "models_location_choose",
             "feedback_diagnostics",
             "feedback_submit",

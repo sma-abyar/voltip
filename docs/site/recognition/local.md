@@ -78,6 +78,17 @@ The **Live preview** model's card lists one package instead of its files: downlo
 
 When the app downloads a model itself, it checks the files already in the folder first and downloads again any that are wrong.
 
+## Adding models from a link or a file <StatusTag status="building" />
+
+Besides the built-in models, you can add compatible speech models without rebuilding the app or renaming files. On **Speech models › This computer**, use **Add a model** above the cards.
+
+1. Paste a GitHub or Hugging Face folder or file page, a raw file link, or a path to a model file or folder on your computer, then choose **Check**. Only metadata is read while the source is listed: the repository revision is fixed, folder files are grouped, and companion files such as a voice activity detector or language identification are not shown as separate speech models.
+2. A direct link to one model goes straight to its confirmation. A folder lists the speech models it contains; choose the one you want. The confirmation shows the model files, their sizes and any dependency (for example the Silero VAD file TinyASR needs, taken from a valid local copy or fetched from the official TinyASR source), along with the model family. For an ONNX model whose family is not clear from its name, choose SenseVoice or Paraformer; the family is checked with the engine when the model is installed.
+3. Choose **Install model**. Files are downloaded or copied into a temporary folder inside the model library, checked by size and SHA-256, and opened by the engine's real loader before anything is published. **Cancel** stops the operation and leaves the existing library untouched; a local source file is only read, never changed. A model that writes the same effective content as one already installed is recognised as a duplicate and is not added twice.
+4. The installed model appears as a normal card without restarting Voltip. It becomes the active dictation model only when you choose **Use this model**. A streaming Zipformer model appears under **Live preview** and is selected for preview with **Use for preview**, independently from the dictation model. Imported models are listed by `--list-models` and can be used with `--transcribe-file --model <id>`; they move with the library when its location changes and remain available offline after a restart.
+
+Supported sources are TinyASR `.tzf` and `.tzf.gz` weights (their languages are read from the model), speech GGUF models accepted by transcribe.cpp (including Qwen3-ASR and MedASR; MedASR still requires agreeing to Google's HAI-DEF terms before installation), SenseVoice and Paraformer ONNX models together with their `tokens.txt`, and a complete streaming Zipformer set (encoder, decoder, joiner, `tokens.txt`, and `bpe.model` when present). A file extension alone is not proof that a model is supported: the header is inspected while listing and the engine must load the model before it is added.
+
 ## CPU or GPU
 
 Under **This computer**, **Compute device** offers:

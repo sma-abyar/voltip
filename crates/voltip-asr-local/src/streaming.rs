@@ -20,6 +20,7 @@ use voltip_core::dictation::{DictationError, StreamEvent, StreamFinal, Streaming
 use voltip_core::providers::ProviderId;
 
 use crate::catalogue::{CATALOGUE, ModelEntry};
+use crate::model::Model;
 use crate::root::ModelsRoot;
 use crate::sherpa::SherpaStreamingLoader;
 use crate::store;
@@ -38,16 +39,21 @@ pub trait StreamingRecognizer: Send + Sync {
 /// sherpa-onnx's `OnlineRecognizer`; tests plug in a fake.
 pub trait StreamingLoader: Send + Sync {
     /// Load `entry` from `dir` on `threads` threads.
-    fn load(&self, entry: &ModelEntry, dir: &Path, threads: usize) -> Result<Arc<dyn StreamingRecognizer>, String>;
+    fn load(&self, entry: &Model, dir: &Path, threads: usize) -> Result<Arc<dyn StreamingRecognizer>, String>;
 }
 
-/// The live-preview recogniser over the model library.
+type CachedRecognizer = (String, Arc<dyn StreamingRecognizer>);
+
+/// The live-preview recogniser over the model library. The selected model defaults to the
+/// catalogue's streaming entry; an imported Zipformer selected for preview is resolved by id from
+/// the same library.
 #[derive(Clone)]
 pub struct LocalStreamingTranscriber {
     root: ModelsRoot,
-    entry: &'static ModelEntry,
+    catalogue: &'static [ModelEntry],
+    selected: Arc<Mutex<String>>,
     loader: Arc<dyn StreamingLoader>,
-    cache: Arc<Mutex<Option<Arc<dyn StreamingRecognizer>>>>,
+    cache: Arc<Mutex<Option<CachedRecognizer>>>,
     /// A `warm()` load is in flight.
     warming: Arc<AtomicBool>,
     threads: usize,
@@ -57,7 +63,7 @@ impl std::fmt::Debug for LocalStreamingTranscriber {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LocalStreamingTranscriber")
             .field("root", &self.root)
-            .field("model", &self.entry.id)
+            .field("model", &self.selected.lock().as_str())
             .field("threads", &self.threads)
             .field("loaded", &self.is_loaded())
             .field("warming", &self.warming.load(Ordering::SeqCst))
@@ -74,7 +80,15 @@ impl LocalStreamingTranscriber {
     /// Any entry and loader (tests). `entry` should be one of `CATALOGUE`'s streaming entries.
     pub fn with_loader(root: impl Into<ModelsRoot>, entry: &'static ModelEntry, loader: Arc<dyn StreamingLoader>) -> Self {
         debug_assert!(CATALOGUE.iter().any(|e| e.id == entry.id) || cfg!(test));
-        Self { root: root.into(), entry, loader, cache: Arc::new(Mutex::new(None)), warming: Arc::new(AtomicBool::new(false)), threads: STREAMING_THREADS }
+        Self {
+            root: root.into(),
+            catalogue: CATALOGUE,
+            selected: Arc::new(Mutex::new(entry.id.to_owned())),
+            loader,
+            cache: Arc::new(Mutex::new(None)),
+            warming: Arc::new(AtomicBool::new(false)),
+            threads: STREAMING_THREADS,
+        }
     }
 
     /// Decode threads (default [`STREAMING_THREADS`]).
@@ -82,9 +96,24 @@ impl LocalStreamingTranscriber {
         Self { threads: threads.max(1), ..self }
     }
 
-    /// The catalogue entry this previews with.
-    pub fn entry(&self) -> &'static ModelEntry {
-        self.entry
+    /// Point the preview at model `id` (the catalogue streaming entry or an imported Zipformer).
+    /// Changing the model drops the recogniser in memory; the next open/warm loads the new one.
+    pub fn select(&self, id: &str) {
+        let mut selected = self.selected.lock();
+        if *selected != id {
+            *selected = id.to_owned();
+            *self.cache.lock() = None;
+            self.warming.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// The model this previews with: the selected entry or a fallback to the catalogue streaming
+    /// entry when the selected one disappeared from the library.
+    pub fn entry(&self) -> Model {
+        let id = self.selected.lock().clone();
+        store::find_model(&self.root.get(), self.catalogue, &id)
+            .or_else(|_| store::find_model(&self.root.get(), self.catalogue, crate::catalogue::STREAMING_MODEL_ID))
+            .unwrap_or_else(|_| Model::from(crate::catalogue::streaming_entry()))
     }
 
     /// The library root.
@@ -94,7 +123,8 @@ impl LocalStreamingTranscriber {
 
     /// Whether the model files are on disk and verified.
     pub fn is_installed(&self) -> bool {
-        store::is_installed(&self.root.join(self.entry.id), self.entry)
+        let model = self.entry();
+        store::model_installed(&self.root.join(&model.id), &model)
     }
 
     /// Whether the recogniser is in memory.
@@ -109,19 +139,29 @@ impl LocalStreamingTranscriber {
 
     /// The loaded recogniser, loading it now when needed. Blocking (2.6 s measured for a cold load).
     fn recognizer(&self) -> Result<Arc<dyn StreamingRecognizer>, DictationError> {
-        if let Some(r) = self.cache.lock().clone() {
+        let model = self.entry();
+        if let Some((id, r)) = self.cache.lock().clone()
+            && id == model.id
+        {
             return Ok(r);
         }
-        let dir = self.root.join(self.entry.id);
-        if !store::is_installed(&dir, self.entry) {
-            return Err(DictationError::Asr(format!("实时识别模型未下载：{}", self.entry.name)));
+        let dir = self.root.join(&model.id);
+        if !store::model_installed(&dir, &model) {
+            return Err(DictationError::Asr(format!("实时识别模型未下载：{}", model.name)));
         }
         let started = Instant::now();
-        let loaded = self.loader.load(self.entry, &dir, self.threads).map_err(|e| DictationError::Asr(format!("实时识别模型加载失败：{e}")))?;
-        tracing::info!(model = self.entry.id, threads = self.threads, load_ms = started.elapsed().as_millis() as u64, "streaming model loaded");
+        let loaded = self.loader.load(&model, &dir, self.threads).map_err(|e| DictationError::Asr(format!("实时识别模型加载失败：{e}")))?;
+        tracing::info!(model = %model.id, threads = self.threads, load_ms = started.elapsed().as_millis() as u64, "streaming model loaded");
         let mut slot = self.cache.lock();
         // Another thread may have loaded meanwhile (`warm` racing `open`): keep the first.
-        Ok(slot.get_or_insert(loaded).clone())
+        match slot.as_ref() {
+            Some((id, recognizer)) if id == &model.id => Ok(recognizer.clone()),
+            _ => {
+                let recognizer = loaded.clone();
+                *slot = Some((model.id.clone(), loaded));
+                Ok(recognizer)
+            }
+        }
     }
 }
 
@@ -130,7 +170,7 @@ impl LocalStreamingTranscriber {
 /// computer. Without it a streamed take recorded the configured model, which never heard it.
 struct LocalSession {
     inner: Box<dyn StreamingSession>,
-    model: &'static str,
+    model: String,
 }
 
 impl StreamingSession for LocalSession {
@@ -143,10 +183,10 @@ impl StreamingSession for LocalSession {
     }
 
     fn finish(self: Box<Self>) -> Result<StreamFinal, DictationError> {
-        let model = self.model;
+        let model = self.model.clone();
         let fin = self.inner.finish()?;
         Ok(StreamFinal {
-            model: fin.model.clone().or_else(|| Some(model.to_owned())),
+            model: fin.model.clone().or(Some(model)),
             provider: Some(ProviderId::Local),
             fallback: None,
             glossary_sent: fin.glossary_sent.or(Some(false)),
@@ -155,7 +195,7 @@ impl StreamingSession for LocalSession {
     }
 
     fn model(&self) -> Option<String> {
-        self.inner.model().or_else(|| Some(self.model.to_owned()))
+        self.inner.model().or_else(|| Some(self.model.clone()))
     }
 
     fn served(&self) -> (Option<ProviderId>, Option<SwitchReason>) {
@@ -171,8 +211,13 @@ impl StreamingSession for LocalSession {
 impl StreamingTranscriber for LocalStreamingTranscriber {
     fn open(&self, language: Option<&str>) -> Result<Box<dyn StreamingSession>, DictationError> {
         // The Zipformer zh-en transducer has no language switch; the hint is only logged.
-        tracing::debug!(model = self.entry.id, ?language, "streaming session opened");
-        Ok(Box::new(LocalSession { inner: self.recognizer()?.open(), model: self.entry.name }))
+        let model = self.entry();
+        tracing::debug!(model = %model.id, ?language, "streaming session opened");
+        Ok(Box::new(LocalSession { inner: self.recognizer()?.open(), model: model.name }))
+    }
+
+    fn select_model(&self, id: &str) {
+        self.select(id);
     }
 
     fn warm(&self) {
@@ -243,14 +288,14 @@ mod tests {
     }
 
     impl StreamingLoader for FakeLoader {
-        fn load(&self, entry: &ModelEntry, dir: &Path, threads: usize) -> Result<Arc<dyn StreamingRecognizer>, String> {
+        fn load(&self, entry: &Model, dir: &Path, threads: usize) -> Result<Arc<dyn StreamingRecognizer>, String> {
             self.loads.fetch_add(1, Ordering::SeqCst);
-            assert!(dir.ends_with(entry.id));
+            assert!(dir.ends_with(&entry.id));
             assert!(threads >= 1);
             if self.fail {
                 return Err("onnxruntime: bad model".into());
             }
-            Ok(Arc::new(FakeRecognizer { id: entry.id.to_owned() }))
+            Ok(Arc::new(FakeRecognizer { id: entry.id.clone() }))
         }
     }
 

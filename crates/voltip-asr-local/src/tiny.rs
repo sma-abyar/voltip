@@ -10,8 +10,8 @@ use tinyasr::{Event, Files, Models as AsrModels, Options, Session, Transcription
 use voltip_core::dictation::{DictationError, Segment, StreamEvent, StreamFinal, StreamingSession};
 use voltip_core::providers::ProviderId;
 
-use crate::catalogue::ModelEntry;
 use crate::compute::Compute;
+use crate::model::{Model, is_tinyasr_vad, is_tz_model};
 use crate::transcriber::{Abort, RecognizeError, Recognizer, RecognizerLoader, default_threads};
 
 // Limit decompression before handing untrusted imported bytes to the model parser.
@@ -36,16 +36,21 @@ fn bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn load(entry: &ModelEntry, dir: &Path, threads: usize) -> Result<Arc<Models>, String> {
-    let asr =
-        entry.files().iter().find(|f| f.name.ends_with(".tzf") || f.name.ends_with(".tzf.gz")).ok_or_else(|| format!("{}: missing TZF model", entry.id))?;
-    let vad = entry.files().iter().find(|f| f.name.starts_with("silero_vad.onnx")).ok_or_else(|| format!("{}: missing TinyASR VAD v5/v6", entry.id))?;
-    let (asr, vad) = (bytes(&dir.join(asr.name))?, bytes(&dir.join(vad.name))?);
+fn load(entry: &Model, dir: &Path, threads: usize) -> Result<Arc<Models>, String> {
+    let asr = entry.files().iter().find(|f| is_tz_model(&f.name)).ok_or_else(|| format!("{}: missing TZF model", entry.id))?;
+    let vad = entry.files().iter().find(|f| is_tinyasr_vad(&f.name)).ok_or_else(|| format!("{}: missing TinyASR VAD v5/v6", entry.id))?;
+    let (asr, vad) = (bytes(&dir.join(&asr.name))?, bytes(&dir.join(&vad.name))?);
     let mut models = AsrModels::load(Files { asr: &asr, vad: &vad }).map_err(|e| format!("{}: {e}", entry.id))?;
     models.set_threads(threads.max(1));
     // The decoder's internal VAD is private. This state tracks pauses across session resets.
     let detector = Vad::from_onnx(&vad).map_err(|e| format!("{}: {e}", entry.id))?;
     Ok(Arc::new(Models { asr: models, vad: detector }))
+}
+
+/// Languages named by a TinyASR model file: read by opening the model with the real loader.
+pub(crate) fn model_languages(entry: &Model, dir: &Path) -> Result<Vec<String>, String> {
+    let models = load(entry, dir, 1)?;
+    Ok(models.asr.langs().into_iter().map(str::to_owned).collect())
 }
 
 fn text(words: &[Word]) -> String {
@@ -68,12 +73,12 @@ pub(crate) struct TinyLoader;
 
 struct TinyRecognizer {
     models: Arc<Models>,
-    name: &'static str,
+    name: String,
 }
 
 impl RecognizerLoader for TinyLoader {
-    fn load(&self, entry: &ModelEntry, dir: &Path, _language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
-        Ok(Box::new(TinyRecognizer { models: load(entry, dir, compute.threads_or(default_threads()))?, name: entry.name }))
+    fn load(&self, entry: &Model, dir: &Path, _language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
+        Ok(Box::new(TinyRecognizer { models: load(entry, dir, compute.threads_or(default_threads()))?, name: entry.name.clone() }))
     }
 }
 
@@ -129,7 +134,7 @@ impl Recognizer for TinyRecognizer {
                 }
             })
             .map_err(|e| DictationError::Asr(format!("TinyASR worker: {e}")))?;
-        Ok(Box::new(Live { send: Some(send), receive, output: Output::default(), model: self.name, failed: None }))
+        Ok(Box::new(Live { send: Some(send), receive, output: Output::default(), model: self.name.clone(), failed: None }))
     }
 
     fn transcribe(&mut self, rate: u32, samples: &[f32], abort: &Abort) -> Result<String, RecognizeError> {
@@ -233,7 +238,7 @@ struct Live {
     send: Option<mpsc::SyncSender<Request>>,
     receive: mpsc::Receiver<Vec<Event>>,
     output: Output,
-    model: &'static str,
+    model: String,
     failed: Option<String>,
 }
 
@@ -271,14 +276,14 @@ impl StreamingSession for Live {
         Ok(StreamFinal {
             committed: std::mem::take(&mut self.output.committed),
             tail: String::new(),
-            model: Some(self.model.into()),
+            model: Some(self.model.clone()),
             provider: Some(ProviderId::Local),
             glossary_sent: Some(false),
             ..StreamFinal::default()
         })
     }
     fn model(&self) -> Option<String> {
-        Some(self.model.into())
+        Some(self.model.clone())
     }
     fn served(&self) -> (Option<ProviderId>, Option<voltip_core::dictation::SwitchReason>) {
         (Some(ProviderId::Local), None)
@@ -295,16 +300,16 @@ mod tests {
     #[test]
     fn missing_and_invalid_models_fail_to_load() {
         let dir = tempfile::tempdir().unwrap();
-        let entry = crate::entry("tinyasr-en-fa").unwrap();
+        let entry = Model::from(crate::entry("tinyasr-en-fa").unwrap());
         use voltip_core::dictation::Transcriber;
         let t = crate::LocalTranscriber::new(dir.path());
         assert!(t.streaming(&[]).is_none());
-        assert!(t.select(entry.id).streaming(&[]).unwrap().open(None).is_err());
-        assert!(load(entry, dir.path(), 1).is_err());
+        assert!(t.select(&entry.id).streaming(&[]).unwrap().open(None).is_err());
+        assert!(load(&entry, dir.path(), 1).is_err());
         for file in entry.files() {
-            std::fs::write(dir.path().join(file.name), b"invalid").unwrap();
+            std::fs::write(dir.path().join(&file.name), b"invalid").unwrap();
         }
-        assert!(load(entry, dir.path(), 1).is_err());
+        assert!(load(&entry, dir.path(), 1).is_err());
     }
 
     #[test]
@@ -312,7 +317,7 @@ mod tests {
         for sample in [f32::NAN, 0.0] {
             let (send, _) = mpsc::sync_channel(1);
             let (_, receive) = mpsc::sync_channel(1);
-            let mut session = Box::new(Live { send: Some(send), receive, output: Output::default(), model: "test", failed: None });
+            let mut session = Box::new(Live { send: Some(send), receive, output: Output::default(), model: "test".into(), failed: None });
             session.feed(&[sample]);
             assert!(matches!(session.poll(), StreamEvent::Error(_)));
             assert!(session.finish().is_err());

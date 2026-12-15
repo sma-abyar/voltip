@@ -9,7 +9,7 @@ import {
   useI18n,
   useUiState,
 } from "@voltip/ui";
-import { livePreviewState, livePreviewStateText, streamingModel } from "./helpers";
+import { livePreviewState, livePreviewStateText, streamingModels } from "./helpers";
 import { ModelCard } from "./LocalModels";
 
 /** The 实时预览 block of the engines group (docs/dictation.md §11.10): two switches in one block,
@@ -26,7 +26,7 @@ export function LivePreview() {
   const { t, locale } = useI18n();
   const state = useUiState();
   const settings = state.settings.engines;
-  const model = streamingModel(state.models);
+  const models = streamingModels(state.models);
   const status = livePreviewState(settings, state.engines);
   const set = (change: { provider_preview: boolean } | { local_preview: boolean }) => {
     void backend.invoke("settings_set_engines", { engines: { ...settings, ...change } });
@@ -79,11 +79,13 @@ export function LivePreview() {
           />
         </StatusRow>
       </SettingsRows>
-      {model && (
+      {models.length > 0 && (
         <CardGrid role="list" aria-label={t("engines.livePreview.title")}>
-          <div role="listitem" data-tier={model.tier} className="flex min-w-0">
-            <ModelCard model={model} />
-          </div>
+          {models.map((model) => (
+            <div key={model.id} role="listitem" data-tier={model.tier} className="flex min-w-0">
+              <ModelCard model={model} />
+            </div>
+          ))}
         </CardGrid>
       )}
     </SettingsSection>

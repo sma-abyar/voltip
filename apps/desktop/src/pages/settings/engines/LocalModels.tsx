@@ -1,4 +1,9 @@
-import { type ModelState, formatDateTime, modelDisplayName } from "@voltip/shared";
+import {
+  type ModelState,
+  formatDateTime,
+  isRecognitionModel,
+  modelDisplayName,
+} from "@voltip/shared";
 import {
   Badge,
   Button,
@@ -16,6 +21,7 @@ import { copyWithToast, useShell } from "../../../app/shell-context";
 import {
   STATE_BADGE_TONE,
   activateLocalModel,
+  activePreviewModelId,
   downloadFraction,
   formatBytes,
   languageSummary,
@@ -26,6 +32,7 @@ import {
   modelStateCell,
   offlineModelsByTier,
 } from "./helpers";
+import { AddModel } from "./AddModel";
 import { ModelsLocation } from "./ModelsLocation";
 
 /** The local model manager (docs/dictation.md §10): where the library is (`ModelsLocation`,
@@ -51,6 +58,7 @@ export function LocalModels() {
         </span>
       }>
       <ModelsLocation />
+      <AddModel />
       <CardGrid min={260} role="list" aria-label={t("engines.modelLibrary")} className="mt-3">
         {models.map((m) => (
           <div key={m.id} role="listitem" data-tier={m.tier} className="flex min-w-0">
@@ -79,6 +87,10 @@ export function ModelCard({ model }: ModelCardProps) {
   const uiState = useUiState();
   const cell = modelStateCell(model.state, t);
   const action = modelAction(model);
+  const previewModel = !isRecognitionModel(model) && model.capabilities.includes("streaming");
+  const previewActive =
+    previewModel &&
+    activePreviewModelId(uiState.models, uiState.settings.engines.local_preview_model) === model.id;
   const size = formatBytes(model.size_bytes);
   const engineLabel = modelEngineLabel(model.engine, t);
   const languages = languageSummary(model.languages, t);
@@ -125,6 +137,12 @@ export function ModelCard({ model }: ModelCardProps) {
       engines: activateLocalModel(uiState.settings.engines, model.id),
     });
     shell.toast({ message: t("model.activated", { name }), duration: 3000 });
+  };
+  const usePreview = () => {
+    void backend.invoke("settings_set_engines", {
+      engines: { ...uiState.settings.engines, local_preview_model: model.id, local_preview: true },
+    });
+    shell.toast({ message: t("model.add.previewSet", { name }), duration: 3000 });
   };
   const remove = () => {
     const path = model.state.kind === "installed" ? model.state.path : model.id;
@@ -212,6 +230,18 @@ export function ModelCard({ model }: ModelCardProps) {
       footer={
         <>
           {primary}
+          {previewModel && model.state.kind === "installed" && (
+            <Button
+              size="sm"
+              variant={previewActive ? "ghost" : "outline"}
+              icon="check"
+              disabled={previewActive || moving}
+              title={movingTitle}
+              data-testid={`model-preview-${model.id}`}
+              onClick={usePreview}>
+              {t(previewActive ? "model.action.previewCurrent" : "model.action.usePreview")}
+            </Button>
+          )}
           {model.state.kind === "installed" && (
             <Button
               size="sm"

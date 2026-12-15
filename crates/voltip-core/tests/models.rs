@@ -458,9 +458,13 @@ async fn a_move_waits_for_downloads_and_the_library_waits_for_a_move() {
 
     node.handle.send(CoreCommand::ModelsRelocate(Some(chosen.path().to_path_buf()))).await.unwrap();
     wait_location(&mut node, |v| v.moving.is_some()).await;
-    for command in
-        [CoreCommand::ModelDownload("paraformer-zh".into()), CoreCommand::ModelImport("paraformer-zh".into()), CoreCommand::ModelRemove("paraformer-zh".into())]
-    {
+    for command in [
+        CoreCommand::ModelDownload("paraformer-zh".into()),
+        CoreCommand::ModelImport("paraformer-zh".into()),
+        CoreCommand::ModelRemove("paraformer-zh".into()),
+        CoreCommand::ModelSourcePreview("https://example.test/model.tzf.gz".into()),
+        CoreCommand::ModelSourceInstall { candidate: "model.tzf.gz".into(), engine: None, accept_terms: false },
+    ] {
         node.handle.send(command).await.unwrap();
         wait_error(&mut node, "正在移动模型，请稍后再试").await;
     }
@@ -593,6 +597,177 @@ async fn a_model_under_terms_downloads_only_once_they_are_agreed_to() {
 /// docs/dictation.md §10.10: the agreement belongs to this computer and outlives a restart: the
 /// first library the core publishes already carries it. Every scan reads the record again, so once
 /// it is gone the terms are asked for again.
+fn source_preview_with_terms(terms: Option<ModelTermsView>) -> voltip_core::ModelSourcePreview {
+    use voltip_core::{ModelSourceKind, ModelSourcePreview, PreviewDependency, PreviewFile, SourceCandidate};
+    ModelSourcePreview {
+        source: "https://example.test/model.tzf.gz".into(),
+        kind: ModelSourceKind::Url,
+        revision: None,
+        label: "example.test/model.tzf.gz".into(),
+        candidates: vec![SourceCandidate {
+            key: "model.tzf.gz".into(),
+            name: "Imported tiny".into(),
+            engine: "tiny_asr".into(),
+            engine_options: Vec::new(),
+            tier: "light".into(),
+            capabilities: vec![voltip_core::CAPABILITY_OFFLINE.into()],
+            languages: vec!["fa".into()],
+            description: "imported".into(),
+            files: vec![PreviewFile { name: "model.tzf.gz".into(), size_bytes: 2048, source: "model.tzf.gz".into() }],
+            dependencies: vec![PreviewDependency {
+                name: "silero_vad.onnx.gz".into(),
+                size_bytes: 1024,
+                source: "official TinyASR Silero VAD".into(),
+                note: "Silero VAD v5/v6".into(),
+            }],
+            total_bytes: 3072,
+            existing_id: None,
+            terms,
+        }],
+    }
+}
+
+/// Adding a model from a link or local path through the core: preview lists candidates, install
+/// reports progress and publishes the new card without a restart; an idle cancel is refused.
+#[tokio::test]
+async fn adding_a_model_from_a_source_previews_installs_and_publishes_a_card() {
+    use voltip_core::ModelAddStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(FakeModels::new(1).with_root(dir.path().join("models")));
+    let mut node = start(dir.path(), Some(fake.clone()));
+    wait_models(&mut node, |_| true).await;
+
+    node.handle.send(CoreCommand::ModelSourcePreview("https://example.test/model.tzf.gz".into())).await.unwrap();
+    let view = wait(&mut node, |e| match e {
+        CoreEvent::ModelAdd(view) if view.status == ModelAddStatus::Previewed => Some(view.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(view.preview.as_ref().unwrap().candidates.len(), 1);
+    assert_eq!(view.preview.as_ref().unwrap().candidates[0].dependencies.len(), 1);
+    assert_eq!(fake.previews(), 1);
+
+    node.handle.send(CoreCommand::ModelSourceInstall { candidate: "model.tzf.gz".into(), engine: None, accept_terms: false }).await.unwrap();
+    let view = wait(&mut node, |e| match e {
+        CoreEvent::ModelAdd(view) if matches!(view.status, ModelAddStatus::Installed { .. }) => Some(view.clone()),
+        _ => None,
+    })
+    .await;
+    let ModelAddStatus::Installed { id } = &view.status else { panic!() };
+    assert_eq!(id, "imported-tiny");
+    assert_eq!(view.installed_id.as_deref(), Some("imported-tiny"));
+    assert_eq!(fake.source_installs(), 1);
+    let models = wait_models(&mut node, |m| m.iter().any(|m| m.id == *id && m.state.is_installed())).await;
+    assert!(models.iter().any(|m| m.id == "imported-tiny" && m.engine == "tiny_asr" && m.languages == ["fa"]));
+
+    node.handle.send(CoreCommand::ModelSourceCancel).await.unwrap();
+    wait_error(&mut node, "models: 没有正在进行的模型操作").await;
+    node.handle.send(CoreCommand::Shutdown).await.unwrap();
+}
+
+/// A model under terms shown by an add-model preview waits for the agreement in the confirmation;
+/// agreeing records it on this computer before the install starts.
+#[tokio::test]
+async fn adding_a_model_under_terms_waits_for_agreement() {
+    use voltip_core::ModelAddStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(
+        FakeModels::new(1)
+            .with_root(dir.path().join("models"))
+            .with_source_preview(Ok(source_preview_with_terms(Some(ModelTermsView { kind: ModelTerms::HaiDef, accepted: false }))))
+            .with_source_install(Ok(ModelInstallState::Installed { path: "/fake/models/imported-med".into(), installed_at: 1 })),
+    );
+    let mut node = start(dir.path(), Some(fake.clone()));
+    wait_models(&mut node, |_| true).await;
+    node.handle.send(CoreCommand::ModelSourcePreview("https://example.test/medasr.gguf".into())).await.unwrap();
+    let view = wait(&mut node, |e| match e {
+        CoreEvent::ModelAdd(v) if v.status == ModelAddStatus::Previewed => Some(v.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(view.preview.as_ref().unwrap().candidates[0].terms, Some(ModelTermsView { kind: ModelTerms::HaiDef, accepted: false }));
+    node.handle.send(CoreCommand::ModelSourceInstall { candidate: "model.tzf.gz".into(), engine: None, accept_terms: false }).await.unwrap();
+    wait_error(&mut node, "models: 需要先同意该模型的使用条款").await;
+    assert_eq!(fake.source_installs(), 0);
+    assert!(!model_terms::accepted(dir.path(), ModelTerms::HaiDef));
+    node.handle.send(CoreCommand::ModelSourceInstall { candidate: "model.tzf.gz".into(), engine: None, accept_terms: true }).await.unwrap();
+    wait(&mut node, |e| match e {
+        CoreEvent::ModelAdd(v) if matches!(v.status, ModelAddStatus::Installed { .. }) => Some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(fake.source_installs(), 1);
+    assert!(model_terms::accepted(dir.path(), ModelTerms::HaiDef));
+    node.handle.send(CoreCommand::Shutdown).await.unwrap();
+}
+
+/// The live preview model is chosen independently from dictation: `local_preview_model` names a
+/// streaming-only model of the library, unknown or recognition-only ids are refused, and the
+/// fallback stays the bundled preview model when unset.
+#[tokio::test]
+async fn preview_model_selection_is_independent_from_dictation() {
+    use voltip_core::{CAPABILITY_STREAMING, LocalModelRef};
+    let dir = tempfile::tempdir().unwrap();
+    let custom = ModelState {
+        id: "imported-zipformer".into(),
+        name: "Imported Zipformer".into(),
+        engine: "zipformer_streaming".into(),
+        tier: "streaming".into(),
+        capabilities: vec![CAPABILITY_STREAMING.into()],
+        languages: vec!["zh".into(), "en".into()],
+        size_bytes: 169_000_000,
+        description: "imported preview".into(),
+        recommended: false,
+        repo: "example".into(),
+        dir: "/fake/models/imported-zipformer".into(),
+        files: Vec::new(),
+        package: None,
+        terms: None,
+        active: false,
+        state: ModelInstallState::Installed { path: "/fake/models/imported-zipformer".into(), installed_at: 1 },
+    };
+    let fake = Arc::new(library(dir.path()).with_installed(voltip_core::dictation::fakes::FAKE_STREAMING_MODEL_ID).with_model(custom.clone()));
+    let mut node = start(dir.path(), Some(fake));
+    let models = wait_models(&mut node, |m| m.iter().any(|m| m.id == "imported-zipformer")).await;
+    let mut engines = local(Some(DEFAULT_LOCAL_MODEL_ID));
+    engines.local_preview_model = Some("imported-zipformer".into());
+    let resolved = ResolvedEngines::resolve_with_models(&engines, &Default::default(), &voltip_core::BuiltIn::EMPTY, &models);
+    assert_eq!(
+        resolved.streaming_model,
+        Some(LocalModelRef { id: "imported-zipformer".into(), name: "Imported Zipformer".into(), installed: true, ..LocalModelRef::default() })
+    );
+    assert_eq!(resolved.local_model.as_ref().map(|m| m.id.as_str()), Some(DEFAULT_LOCAL_MODEL_ID), "dictation model unchanged");
+    assert!(resolved.live_ready());
+    node.handle.send(CoreCommand::SetEngines(engines)).await.unwrap();
+    let status = wait_engines(&mut node, |s| s.asr_provider == ProviderId::Local && s.live_ready).await;
+    assert_eq!(status.local_model.as_deref(), Some(DEFAULT_LOCAL_MODEL_ID), "dictation model unchanged");
+
+    let bad = EngineSettings { local_preview_model: Some("paraformer-zh".into()), ..local(None) };
+    node.handle.send(CoreCommand::SetEngines(bad)).await.unwrap();
+    wait_error(&mut node, "local_preview_model: 不是可用的实时预览模型").await;
+    let ghost = EngineSettings { local_preview_model: Some("ghost".into()), ..local(None) };
+    node.handle.send(CoreCommand::SetEngines(ghost)).await.unwrap();
+    wait_error(&mut node, "local_preview_model: 不是可用的实时预览模型").await;
+
+    // Removing the chosen preview model clears the choice instead of leaving settings naming a
+    // model that is no longer in the library (an unrelated engine change must still pass).
+    node.handle.send(CoreCommand::SetEngines(EngineSettings { local_preview_model: Some("imported-zipformer".into()), ..local(None) })).await.unwrap();
+    wait_engines(&mut node, |s| s.asr_provider == ProviderId::Local && s.live_ready).await;
+    node.handle.send(CoreCommand::ModelRemove("imported-zipformer".into())).await.unwrap();
+    let settings = wait(&mut node, |e| match e {
+        CoreEvent::Settings(s) if s.engines.local_preview_model.is_none() => Some(s.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(settings.engines.local_preview_model, None);
+    wait_models(&mut node, |m| *state_of(m, "imported-zipformer") == ModelInstallState::NotInstalled).await;
+    // The fake keeps the removed row as not installed; the cleared choice falls back to the
+    // bundled preview model (installed here), and an unrelated engine change saves cleanly.
+    node.handle.send(CoreCommand::SetEngines(EngineSettings { local_preview: false, ..local(None) })).await.unwrap();
+    wait_engines(&mut node, |s| s.asr_provider == ProviderId::Local && !s.live_ready).await;
+    node.handle.send(CoreCommand::Shutdown).await.unwrap();
+}
+
 #[tokio::test]
 async fn an_agreement_to_a_models_terms_outlives_a_restart() {
     let dir = tempfile::tempdir().unwrap();

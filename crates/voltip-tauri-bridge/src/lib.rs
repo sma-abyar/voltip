@@ -421,6 +421,24 @@ pub enum UiCommand {
         /// Catalogue id.
         id: String,
     },
+    /// Read a model link or local path and list compatible speech models.
+    ModelSourcePreview {
+        /// Link or local path.
+        source: String,
+    },
+    /// Install one candidate from the current source preview.
+    ModelSourceInstall {
+        /// Candidate key from the preview.
+        candidate: String,
+        /// Chosen engine family when the preview offered a choice.
+        #[serde(default)]
+        engine: Option<String>,
+        /// Whether the user agreed to the model's terms.
+        #[serde(default)]
+        accept_terms: bool,
+    },
+    /// Stop a source preview or install.
+    ModelSourceCancel,
     /// Agree, on this computer, to the terms model `id` comes under (docs/dictation.md §10.10).
     ModelTermsAccept {
         /// Catalogue id.
@@ -807,6 +825,9 @@ impl UiCommand {
             Self::ModelCancel { id } => CoreCommand::ModelCancel(id),
             Self::ModelRemove { id } => CoreCommand::ModelRemove(id),
             Self::ModelImport { id } => CoreCommand::ModelImport(id),
+            Self::ModelSourcePreview { source } => CoreCommand::ModelSourcePreview(source),
+            Self::ModelSourceInstall { candidate, engine, accept_terms } => CoreCommand::ModelSourceInstall { candidate, engine, accept_terms },
+            Self::ModelSourceCancel => CoreCommand::ModelSourceCancel,
             Self::ModelTermsAccept { id } => CoreCommand::ModelTermsAccept(id),
             Self::ModelsLocationReset => CoreCommand::ModelsRelocate(None),
             Self::ModelsLocationCancel => CoreCommand::ModelsRelocateCancel,
@@ -1128,6 +1149,16 @@ impl Bridge {
             TermsLink::Policy => terms.policy_url(),
         }
         .to_owned())
+    }
+
+    /// `model_terms_source_open`: the terms page for a model kind before the model is installed
+    /// from a source preview (no catalogue id exists yet).
+    pub fn model_terms_source_link(&self, terms: voltip_core::model_terms::ModelTerms, link: TermsLink) -> String {
+        match link {
+            TermsLink::Terms => terms.terms_url(),
+            TermsLink::Policy => terms.policy_url(),
+        }
+        .to_owned()
     }
 
     /// Subscribe to UI events.

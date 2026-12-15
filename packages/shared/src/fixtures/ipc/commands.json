@@ -469,6 +469,24 @@
   },
   {
     "args": {
+      "source": "https://github.com/dkaraush/tinyasr/tree/main/models"
+    },
+    "name": "model_source_preview"
+  },
+  {
+    "args": {
+      "acceptTerms": true,
+      "candidate": "fa.tzf.gz",
+      "engine": "tiny_asr"
+    },
+    "name": "model_source_install"
+  },
+  {
+    "args": null,
+    "name": "model_source_cancel"
+  },
+  {
+    "args": {
       "id": "medasr"
     },
     "name": "model_terms_accept"

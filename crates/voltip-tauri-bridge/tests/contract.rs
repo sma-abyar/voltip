@@ -338,6 +338,7 @@ fn engine_settings() -> EngineSettings {
         // docs/dictation.md §11.10: both switches on, so the built-in service's words come first.
         provider_preview: true,
         local_preview: true,
+        local_preview_model: None,
         output_mode: OutputMode::WholeTake,
         vad_trim: false,
         chinese_script: ChineseScript::Simplified,
@@ -1531,6 +1532,43 @@ fn trial_result() -> TrialResult {
     }
 }
 
+/// The add-model flow with a source preview (a folder link offering one TinyASR candidate).
+fn model_add_view() -> voltip_core::ModelAddView {
+    use voltip_core::{ModelAddStatus, ModelAddView, ModelSourceKind, ModelSourcePreview, PreviewDependency, PreviewFile, SourceCandidate};
+    ModelAddView {
+        source: "https://github.com/dkaraush/tinyasr/tree/main/models".into(),
+        status: ModelAddStatus::Previewed,
+        preview: Some(ModelSourcePreview {
+            source: "https://github.com/dkaraush/tinyasr/tree/main/models".into(),
+            kind: ModelSourceKind::GithubFolder,
+            revision: Some("70ba462fabf7683f1da0252f8223a94396aca4f6".into()),
+            label: "dkaraush/tinyasr@70ba462/models".into(),
+            candidates: vec![SourceCandidate {
+                key: "fa.tzf.gz".into(),
+                name: "TinyASR fa".into(),
+                engine: "tiny_asr".into(),
+                engine_options: Vec::new(),
+                tier: "light".into(),
+                capabilities: vec![CAPABILITY_OFFLINE.into(), CAPABILITY_STREAMING.into()],
+                languages: vec!["fa".into()],
+                description: "TinyASR offline speech model; language codes are read from the model after install".into(),
+                files: vec![PreviewFile { name: "fa.tzf.gz".into(), size_bytes: 35_815_700, source: "dkaraush/tinyasr/models/fa.tzf.gz".into() }],
+                dependencies: vec![PreviewDependency {
+                    name: "silero_vad.onnx.gz".into(),
+                    size_bytes: 1_936_861,
+                    source: "official TinyASR Silero VAD (github.com/dkaraush/tinyasr)".into(),
+                    note: "Silero VAD v5/v6 needed by TinyASR".into(),
+                }],
+                total_bytes: 37_752_561,
+                existing_id: None,
+                terms: None,
+            }],
+        }),
+        progress: Some(ModelInstallState::Downloading { received: 1_048_576, total: 35_815_700, file: "fa.tzf.gz".into() }),
+        installed_id: None,
+    }
+}
+
 fn auto_backup() -> AutoBackupView {
     let failure = AutoBackupFailure { kind: AutoKind::Update, at_ms: AT_MS - 60_000, detail: "Access is denied. (os error 5)".into() };
     let device = voltip_core::backup::auto::device_tag(&DESKTOP_KEY);
@@ -1614,6 +1652,7 @@ fn full_state() -> UiState {
         },
         models: models_installed_and_downloading(),
         models_location: models_location(),
+        model_add: model_add_view(),
         dictionary: dictionary(),
         rules: rules(),
         vocabulary_ignored: ignored_pairs(),
@@ -1729,6 +1768,7 @@ fn event_tag(event: &UiEvent) -> &'static str {
         UiEvent::Engines(_) => "engines",
         UiEvent::Models { .. } => "models",
         UiEvent::ModelsLocation(_) => "models_location",
+        UiEvent::ModelAdd(_) => "model_add",
         UiEvent::Update(_) => "update",
         UiEvent::Dictionary { .. } => "dictionary",
         UiEvent::Rules { .. } => "rules",
@@ -2911,6 +2951,28 @@ fn all_events() -> Vec<UiEvent> {
             ..models_location()
         }),
         UiEvent::ModelsLocation(ModelsLocationView::default()),
+        // The add-model flow: idle, previewing, previewed, installing progress, installed, failed.
+        UiEvent::ModelAdd(voltip_core::ModelAddView::default()),
+        UiEvent::ModelAdd(voltip_core::ModelAddView {
+            source: "https://example.test/model.tzf".into(),
+            status: voltip_core::ModelAddStatus::Previewing,
+            ..Default::default()
+        }),
+        UiEvent::ModelAdd(model_add_view()),
+        UiEvent::ModelAdd(voltip_core::ModelAddView { status: voltip_core::ModelAddStatus::Installing { candidate: "fa.tzf.gz".into() }, ..model_add_view() }),
+        UiEvent::ModelAdd(voltip_core::ModelAddView {
+            status: voltip_core::ModelAddStatus::Installed { id: "tinyasr-fa".into() },
+            progress: None,
+            installed_id: Some("tinyasr-fa".into()),
+            ..model_add_view()
+        }),
+        UiEvent::ModelAdd(voltip_core::ModelAddView {
+            status: voltip_core::ModelAddStatus::Failed { message: "No compatible speech model was found at this source".into() },
+            preview: None,
+            progress: None,
+            installed_id: None,
+            ..model_add_view()
+        }),
     ]);
     events.extend(home_events());
     events.extend(paste_results());
@@ -3002,6 +3064,9 @@ fn command_variant(cmd: &UiCommand) -> &'static str {
         UiCommand::ModelCancel { .. } => "ModelCancel",
         UiCommand::ModelRemove { .. } => "ModelRemove",
         UiCommand::ModelImport { .. } => "ModelImport",
+        UiCommand::ModelSourcePreview { .. } => "ModelSourcePreview",
+        UiCommand::ModelSourceInstall { .. } => "ModelSourceInstall",
+        UiCommand::ModelSourceCancel => "ModelSourceCancel",
         UiCommand::ModelTermsAccept { .. } => "ModelTermsAccept",
         UiCommand::ModelsLocationReset => "ModelsLocationReset",
         UiCommand::ModelsLocationCancel => "ModelsLocationCancel",
@@ -3157,6 +3222,10 @@ fn all_commands() -> Vec<(&'static str, Value, &'static str)> {
         ("model_cancel", json!({ "id": SENSE_VOICE_ID }), "ModelCancel"),
         ("model_remove", json!({ "id": PARAFORMER_ID }), "ModelRemove"),
         ("model_import", json!({ "id": SENSE_VOICE_ID }), "ModelImport"),
+        // Adding a model from a link or local path.
+        ("model_source_preview", json!({ "source": "https://github.com/dkaraush/tinyasr/tree/main/models" }), "ModelSourcePreview"),
+        ("model_source_install", json!({ "candidate": "fa.tzf.gz", "engine": "tiny_asr", "acceptTerms": true }), "ModelSourceInstall"),
+        ("model_source_cancel", Value::Null, "ModelSourceCancel"),
         // docs/dictation.md §10.10: agreeing to MedASR's terms on this computer.
         ("model_terms_accept", json!({ "id": "medasr" }), "ModelTermsAccept"),
         // docs/dictation.md §10.9: back to the default folder, and stopping a move.
@@ -3754,6 +3823,9 @@ fn commands_fixture_is_the_wire_form_and_parses_into_every_variant() {
         "ModelDownload",
         "ModelCancel",
         "ModelRemove",
+        "ModelSourcePreview",
+        "ModelSourceInstall",
+        "ModelSourceCancel",
         "ModelTermsAccept",
         "DictionaryAdd",
         "DictionaryUpdate",

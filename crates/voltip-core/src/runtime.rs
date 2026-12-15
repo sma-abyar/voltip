@@ -34,7 +34,9 @@ use crate::engines::{
     UserSecrets,
 };
 use crate::history::{HistoryEntry, HistoryStore};
-use crate::models::{CancelToken, DEFAULT_LOCAL_MODEL_ID, ModelInstallState, ModelManager, ModelState};
+use crate::models::{
+    CancelToken, DEFAULT_LOCAL_MODEL_ID, ModelAddStatus, ModelAddView, ModelInstallState, ModelManager, ModelSourceInstall, ModelSourcePreview, ModelState,
+};
 use crate::peer::{Incoming, LinkId, ParkedChannel, PeerPath, PeerPhase, PeerState};
 use crate::presets::{CustomPreset, PresetDraft, PresetStore, PresetTrial, PresetTryOutcome};
 use crate::providers::{ProbeError, ProbeFailure, ProbeOutcome, ProbeReport, key_entry, load_user_secrets, usable_models};
@@ -625,6 +627,21 @@ pub enum CoreCommand {
     /// §10): the result arrives as `Models` events (`installed`, or `import_incomplete` naming
     /// the files).
     ModelImport(String),
+    /// Read a user-supplied model source (link or local path) and list its compatible speech
+    /// models; progress arrives as `ModelAdd` events (`previewed` or `failed`).
+    ModelSourcePreview(String),
+    /// Install one candidate from the current source preview; progress arrives as `ModelAdd`
+    /// events and the new card appears in `Models` once published.
+    ModelSourceInstall {
+        /// Candidate key from the preview.
+        candidate: String,
+        /// Engine family chosen when the preview offered a choice.
+        engine: Option<String>,
+        /// Whether the user agreed to the model's terms in the confirmation.
+        accept_terms: bool,
+    },
+    /// Stop a running source preview or source install; nothing partial is published.
+    ModelSourceCancel,
     /// Agree, on this computer, to the terms a local model comes under (docs/dictation.md §10.10):
     /// recorded in `<data_dir>/model-terms.json`; the engines and the library are published again.
     /// Until then the model is neither downloaded nor imported.
@@ -964,6 +981,9 @@ pub enum CoreEvent {
     /// Where the model library is, a move in progress and how the last one ended
     /// (docs/dictation.md §10.9); on `Ready` and after every change.
     ModelsLocation(crate::models_location::ModelsLocationView),
+    /// The add-model flow (preview, install progress and result); transient, emitted whenever it
+    /// changes.
+    ModelAdd(ModelAddView),
     /// Personal dictionary (full replacement); on `Ready` and after every change.
     Dictionary(Vec<DictionaryEntry>),
     /// Replacement rules in execution order (full replacement); on `Ready` and after every change.
@@ -1206,6 +1226,9 @@ impl AppCore {
             library,
             downloads: HashMap::new(),
             moves: models_move::Moves::default(),
+            model_add: ModelAddView::default(),
+            model_add_job: None,
+            model_add_generation: 0,
             model_tx,
             activation,
             act_tx,
@@ -1381,6 +1404,19 @@ enum ModelProgress {
     Moving { moved: u64, total: u64 },
     /// A move of the library is over.
     Moved { result: Result<crate::models::Relocated, String>, cancelled: bool },
+    /// A source preview finished (or failed).
+    SourcePreviewed { generation: u64, result: Result<ModelSourcePreview, String>, cancelled: bool },
+    /// A source install reports progress.
+    SourceState { generation: u64, state: ModelInstallState },
+    /// A source install finished, failed or was cancelled.
+    SourceInstalled { generation: u64, result: Result<ModelInstallState, crate::models::ModelDownloadError>, cancelled: bool },
+}
+
+/// A running source preview or source install task.
+struct ModelAddJob {
+    generation: u64,
+    cancel: CancelToken,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl From<&Settings> for ActivationConfig {
@@ -1523,6 +1559,11 @@ struct Runtime {
     downloads: HashMap<String, Download>,
     /// A move of the library and how the last one ended (docs/dictation.md §10.9).
     moves: models_move::Moves,
+    /// Add-model flow state: preview, install progress and result.
+    model_add: ModelAddView,
+    /// The running source preview/install task and its generation.
+    model_add_job: Option<ModelAddJob>,
+    model_add_generation: u64,
     /// Download tasks report here.
     model_tx: mpsc::Sender<ModelProgress>,
     /// Hotkey activation (docs/dictation.md §13).
@@ -1831,6 +1872,7 @@ impl Runtime {
             d.cancel.cancel();
             d.task.abort();
         }
+        self.cancel_model_add_job();
         self.moves.stop();
         // A take still being put together is left for the next start.
         self.recovery.stop.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1997,6 +2039,9 @@ impl Runtime {
             CoreCommand::ModelCancel(id) => self.model_cancel(&id),
             CoreCommand::ModelRemove(id) => self.model_remove(&id),
             CoreCommand::ModelImport(id) => self.model_import(&id),
+            CoreCommand::ModelSourcePreview(source) => self.model_source_preview(source),
+            CoreCommand::ModelSourceInstall { candidate, engine, accept_terms } => self.model_source_install(candidate, engine, accept_terms),
+            CoreCommand::ModelSourceCancel => self.model_source_cancel(),
             CoreCommand::ModelTermsAccept(id) => self.model_terms_accept(&id),
             CoreCommand::ModelsRelocate(to) => self.models_relocate(to),
             CoreCommand::ModelsRelocateCancel => self.models_relocate_cancel(),
@@ -2250,7 +2295,7 @@ impl Runtime {
             check_fallback_models(kind, engines.fallback(kind), self.models.is_some().then_some(self.library.as_slice()))?;
         }
         if engines.asr_provider == ProviderId::Local {
-            // The model has to exist in the catalogue; it need not be installed yet (the UI then
+            // The model has to exist in the library; it need not be installed yet (the UI then
             // shows "模型未下载" and the download button).
             let id = Self::selected_local_model(engines);
             if self.models.is_none() {
@@ -2258,6 +2303,19 @@ impl Runtime {
             }
             if !self.library.iter().any(|m| m.id == id) {
                 return Err(CoreError::Invalid(format!("local_model: 目录中没有 {id}")));
+            }
+        }
+        if let Some(id) = engines.local_preview_model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if self.models.is_none() {
+                return Err(CoreError::Invalid("local_preview_model: 本地模型不可用".into()));
+            }
+            let valid = self
+                .library
+                .iter()
+                .find(|m| m.id == id)
+                .is_some_and(|m| m.is_streaming() && !m.capabilities.iter().any(|c| c == crate::models::CAPABILITY_OFFLINE));
+            if !valid {
+                return Err(CoreError::Invalid(format!("local_preview_model: 不是可用的实时预览模型：{id}")));
             }
         }
         Ok(())
@@ -2705,6 +2763,123 @@ impl Runtime {
         Ok(())
     }
 
+    fn set_model_add(&mut self, view: ModelAddView) {
+        self.model_add = view;
+        self.emit(CoreEvent::ModelAdd(self.model_add.clone()));
+    }
+
+    fn cancel_model_add_job(&mut self) {
+        if let Some(job) = self.model_add_job.take() {
+            job.cancel.cancel();
+            job.task.abort();
+        }
+    }
+
+    /// `ModelSourcePreview`: read a link or local path's metadata on a task; the answer arrives as
+    /// a `ModelAdd` event (`previewed` or `failed`).
+    fn model_source_preview(&mut self, source: String) -> Result<(), CoreError> {
+        let source = source.trim().to_owned();
+        if source.is_empty() {
+            return Err(CoreError::Invalid("models: 请输入模型链接或本地路径".into()));
+        }
+        if self.moves.is_running() {
+            return Err(CoreError::Invalid(models_move::MOVING.into()));
+        }
+        if matches!(self.model_add.status, ModelAddStatus::Installing { .. }) {
+            return Err(CoreError::Invalid("models: 正在安装模型，请稍后再试".into()));
+        }
+        let Some(manager) = self.models.clone() else { return Err(CoreError::Invalid("models: 本地模型不可用".into())) };
+        self.cancel_model_add_job();
+        self.model_add_generation = self.model_add_generation.wrapping_add(1);
+        let generation = self.model_add_generation;
+        let cancel = CancelToken::new();
+        let tx = self.model_tx.clone();
+        let task_cancel = cancel.clone();
+        let task_source = source.clone();
+        let task = tokio::spawn(async move {
+            let result = manager.preview_source(&task_source, task_cancel.clone()).await;
+            let cancelled = task_cancel.is_cancelled();
+            let _ = tx.send(ModelProgress::SourcePreviewed { generation, result, cancelled }).await;
+        });
+        self.model_add_job = Some(ModelAddJob { generation, cancel, task });
+        tracing::info!(source = %crate::models::redacted_model_source(&source), "model source preview started");
+        self.set_model_add(ModelAddView { source, status: ModelAddStatus::Previewing, preview: None, progress: None, installed_id: None });
+        Ok(())
+    }
+
+    /// `ModelSourceInstall`: install the chosen candidate from the current preview into a staging
+    /// folder, validate it, then publish; progress arrives as `ModelAdd` events and the new card in
+    /// `Models`.
+    fn model_source_install(&mut self, candidate: String, engine: Option<String>, accept_terms: bool) -> Result<(), CoreError> {
+        if self.moves.is_running() {
+            return Err(CoreError::Invalid(models_move::MOVING.into()));
+        }
+        if self.model_add_job.is_some() {
+            return Err(CoreError::Invalid("models: 正在处理模型来源，请稍后再试".into()));
+        }
+        if !matches!(self.model_add.status, ModelAddStatus::Previewed) {
+            return Err(CoreError::Invalid("models: 请先检查模型来源".into()));
+        }
+        let Some(preview) = self.model_add.preview.clone() else { return Err(CoreError::Invalid("models: 请先检查模型来源".into())) };
+        let Some(choice) = preview.candidates.iter().find(|c| c.key == candidate).cloned() else {
+            return Err(CoreError::Invalid("models: 所选模型不在当前来源中，请重新检查".into()));
+        };
+        if choice.terms.is_some_and(|terms| !terms.accepted) {
+            let Some(terms) = choice.terms else { return Err(CoreError::Invalid("models: 需要先同意该模型的使用条款".into())) };
+            if !accept_terms {
+                return Err(CoreError::Invalid("models: 需要先同意该模型的使用条款".into()));
+            }
+            crate::model_terms::accept(&self.config.data_dir, terms.kind, now_ms() / 1000).map_err(|e| {
+                tracing::warn!(terms = terms.kind.key(), error = %e, "the agreement to a model's terms could not be saved");
+                CoreError::Invalid(format!("models: 无法保存同意记录：{e}"))
+            })?;
+            tracing::info!(terms = terms.kind.key(), "a model's terms agreed to");
+        }
+        let Some(manager) = self.models.clone() else { return Err(CoreError::Invalid("models: 本地模型不可用".into())) };
+        self.model_add_generation = self.model_add_generation.wrapping_add(1);
+        let generation = self.model_add_generation;
+        let cancel = CancelToken::new();
+        let tx = self.model_tx.clone();
+        let task_cancel = cancel.clone();
+        let request = ModelSourceInstall { source: preview.source.clone(), candidate: candidate.clone(), engine, revision: preview.revision.clone() };
+        let task = tokio::spawn(async move {
+            let last = Arc::new(parking_lot::Mutex::new((Instant::now() - MODEL_PROGRESS_INTERVAL, 0u64)));
+            let progress_tx = tx.clone();
+            let progress: crate::models::ProgressSink = Arc::new(move |state: ModelInstallState| {
+                if let ModelInstallState::Downloading { received, .. } = &state {
+                    let mut last = last.lock();
+                    let now = Instant::now();
+                    if now.duration_since(last.0) < MODEL_PROGRESS_INTERVAL && received.saturating_sub(last.1) < MODEL_PROGRESS_BYTES {
+                        return;
+                    }
+                    *last = (now, *received);
+                }
+                let _ = progress_tx.try_send(ModelProgress::SourceState { generation, state });
+            });
+            let result = manager.install_source(request, progress, task_cancel.clone()).await;
+            let cancelled = task_cancel.is_cancelled();
+            let _ = tx.send(ModelProgress::SourceInstalled { generation, result, cancelled }).await;
+        });
+        self.model_add_job = Some(ModelAddJob { generation, cancel, task });
+        tracing::info!(candidate = %choice.name, "model source install started");
+        let view = ModelAddView {
+            source: self.model_add.source.clone(),
+            status: ModelAddStatus::Installing { candidate },
+            preview: Some(preview),
+            progress: None,
+            installed_id: None,
+        };
+        self.set_model_add(view);
+        Ok(())
+    }
+
+    fn model_source_cancel(&mut self) -> Result<(), CoreError> {
+        let Some(job) = &self.model_add_job else { return Err(CoreError::Invalid("models: 没有正在进行的模型操作".into())) };
+        job.cancel.cancel();
+        tracing::info!("model source operation cancel requested");
+        Ok(())
+    }
+
     /// `ModelTermsAccept` (docs/dictation.md §10.10): record the agreement for this computer, then
     /// scan the library again, which publishes the engines and the library with it.
     fn model_terms_accept(&mut self, id: &str) -> Result<(), CoreError> {
@@ -2733,6 +2908,15 @@ impl Runtime {
         // A remembered failure goes with the directory.
         if let Some(m) = self.library.iter_mut().find(|m| m.id == id) {
             m.state = ModelInstallState::NotInstalled;
+        }
+        // The preview choice falls back to the bundled streaming model once its model is gone;
+        // clearing it keeps the saved settings valid for the next unrelated engine change.
+        if self.settings.engines.local_preview_model.as_deref() == Some(id) {
+            self.settings.engines.local_preview_model = None;
+            if let Err(e) = self.settings_store.save(&self.settings) {
+                tracing::warn!(model = id, error = %e, "could not save the cleared preview model");
+            }
+            self.emit(CoreEvent::Settings(self.settings.clone()));
         }
         self.rescan_models();
         Ok(())
@@ -2797,6 +2981,79 @@ impl Runtime {
             }
             ModelProgress::Moving { moved, total } => self.on_models_moving(moved, total),
             ModelProgress::Moved { result, cancelled } => self.on_models_moved(result, cancelled),
+            ModelProgress::SourcePreviewed { generation, result, cancelled } => {
+                if self.model_add_job.as_ref().is_some_and(|job| job.generation == generation) {
+                    if let Some(job) = self.model_add_job.take() {
+                        job.task.abort();
+                    }
+                } else {
+                    return;
+                }
+                let source = self.model_add.source.clone();
+                match result {
+                    Ok(mut preview) => {
+                        for candidate in &mut preview.candidates {
+                            if let Some(view) = &mut candidate.terms {
+                                view.accepted = crate::model_terms::accepted(&self.config.data_dir, view.kind);
+                            }
+                        }
+                        tracing::info!(candidates = preview.candidates.len(), "model source preview finished");
+                        self.model_add = ModelAddView { source, status: ModelAddStatus::Previewed, preview: Some(preview), progress: None, installed_id: None };
+                    }
+                    Err(message) if cancelled || message == "Cancelled" || message == "已取消" => {
+                        tracing::info!("model source preview cancelled");
+                        self.model_add = ModelAddView::default();
+                    }
+                    Err(message) => {
+                        tracing::warn!(error = %message, "model source preview failed");
+                        self.model_add = ModelAddView { source, status: ModelAddStatus::Failed { message }, preview: None, progress: None, installed_id: None };
+                    }
+                }
+                self.emit(CoreEvent::ModelAdd(self.model_add.clone()));
+            }
+            ModelProgress::SourceState { generation, state } => {
+                if self.model_add_job.as_ref().is_some_and(|job| job.generation == generation) {
+                    self.model_add.progress = Some(state);
+                    self.emit(CoreEvent::ModelAdd(self.model_add.clone()));
+                }
+            }
+            ModelProgress::SourceInstalled { generation, result, cancelled } => {
+                if self.model_add_job.as_ref().is_some_and(|job| job.generation == generation) {
+                    if let Some(job) = self.model_add_job.take() {
+                        job.task.abort();
+                    }
+                } else {
+                    return;
+                }
+                match result {
+                    Ok(state) => {
+                        let id = match &state {
+                            ModelInstallState::Installed { path, .. } => {
+                                std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("imported").to_owned()
+                            }
+                            _ => String::new(),
+                        };
+                        tracing::info!(model = %id, "model source installed");
+                        self.model_add.status = ModelAddStatus::Installed { id: id.clone() };
+                        self.model_add.progress = None;
+                        self.model_add.installed_id = Some(id);
+                        self.emit(CoreEvent::ModelAdd(self.model_add.clone()));
+                        self.rescan_models();
+                    }
+                    Err(error) if cancelled || error.message == "已取消" || error.message == "Cancelled" => {
+                        tracing::info!(reason = %error, "model source install cancelled");
+                        self.model_add.progress = None;
+                        self.model_add.status = if self.model_add.preview.is_some() { ModelAddStatus::Previewed } else { ModelAddStatus::Idle };
+                        self.emit(CoreEvent::ModelAdd(self.model_add.clone()));
+                    }
+                    Err(error) => {
+                        tracing::warn!(error = %error, "model source install failed");
+                        self.model_add.progress = None;
+                        self.model_add.status = ModelAddStatus::Failed { message: error.message };
+                        self.emit(CoreEvent::ModelAdd(self.model_add.clone()));
+                    }
+                }
+            }
         }
     }
 

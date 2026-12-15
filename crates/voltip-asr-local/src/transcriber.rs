@@ -41,6 +41,7 @@ use voltip_core::dictation::{AsrNote, DictationError, StreamingSession, Streamin
 use crate::catalogue::{CATALOGUE, Engine, ModelEntry};
 use crate::compute::{Compute, LocalDevice};
 use crate::gguf::GgufLoader;
+use crate::model::Model;
 use crate::pool::{GpuHealth, Grant, Key, LOCK_WAIT, Lease, Pool, cap};
 use crate::root::ModelsRoot;
 use crate::sherpa::SherpaLoader;
@@ -179,7 +180,7 @@ pub trait Recognizer: Send {
 pub trait RecognizerLoader: Send + Sync {
     /// Load `entry` from `dir` with `language` (`None` = auto) where `compute` says
     /// (docs/dictation.md §10.6).
-    fn load(&self, entry: &ModelEntry, dir: &Path, language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String>;
+    fn load(&self, entry: &Model, dir: &Path, language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String>;
 }
 
 /// The production loader: dispatches on the entry's engine — transcribe.cpp for the GGUF tiers,
@@ -188,7 +189,7 @@ pub trait RecognizerLoader: Send + Sync {
 pub struct DefaultLoader;
 
 impl RecognizerLoader for DefaultLoader {
-    fn load(&self, entry: &ModelEntry, dir: &Path, language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
+    fn load(&self, entry: &Model, dir: &Path, language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
         match entry.engine {
             Engine::TinyAsr => crate::tiny::TinyLoader.load(entry, dir, language, compute),
             Engine::TranscribeCpp => GgufLoader.load(entry, dir, language, compute),
@@ -357,13 +358,13 @@ impl LocalTranscriber {
     /// thread when one was started.
     pub fn warm_up(&self, language: Option<&str>) -> Option<std::thread::JoinHandle<()>> {
         let entry = self.entry().ok()?;
-        let dir = self.root.join(entry.id);
-        if !store::is_installed(&dir, entry) {
+        let dir = self.root.join(&entry.id);
+        if !store::model_installed(&dir, &entry) {
             return None;
         }
         let language = language_for(entry.engine, language).map(str::to_owned);
         let compute = self.shared.gpu.lock().compute(&self.compute);
-        let key = Key { id: entry.id.to_owned(), language, compute };
+        let key = Key { id: entry.id.clone(), language, compute };
         if self.shared.pool.has_idle(&key) {
             return None;
         }
@@ -374,14 +375,14 @@ impl LocalTranscriber {
             .spawn(move || {
                 let superseded = || me.shared.warm_ups.load(Ordering::SeqCst) != ticket;
                 if !me.shared.pool.reserve_load(&key, superseded) {
-                    tracing::debug!(model = entry.id, "local model warm-up not needed or superseded");
+                    tracing::debug!(model = %entry.id, "local model warm-up not needed or superseded");
                     return;
                 }
-                match load(me.loader.as_ref(), entry, &dir, &key) {
+                match load(me.loader.as_ref(), &entry, &dir, &key) {
                     Ok(recognizer) => me.shared.pool.stock(key, recognizer),
                     Err(e) => {
                         me.shared.pool.load_failed(&key);
-                        tracing::warn!(model = entry.id, error = %e, "local model warm-up failed; the next take loads it again");
+                        tracing::warn!(model = %entry.id, error = %e, "local model warm-up failed; the next take loads it again");
                     }
                 }
             })
@@ -391,16 +392,17 @@ impl LocalTranscriber {
 
     fn job(&self, language: Option<&str>) -> Result<Job, DictationError> {
         let entry = self.entry()?;
-        let dir = self.root.join(entry.id);
-        if !store::is_installed(&dir, entry) {
+        let dir = self.root.join(&entry.id);
+        if !store::model_installed(&dir, &entry) {
             return Err(DictationError::Asr(format!("本地模型未下载：{}", entry.name)));
         }
+        let language = language_for(entry.engine, language).map(str::to_owned);
         Ok(Job {
             shared: self.shared.clone(),
             loader: self.loader.clone(),
             entry,
             dir,
-            language: language_for(entry.engine, language).map(str::to_owned),
+            language,
             compute: self.compute.clone(),
             vad: self.vad_trim.then(|| self.vad.clone()),
             pieces_vad: self.vad.clone(),
@@ -409,17 +411,17 @@ impl LocalTranscriber {
         })
     }
 
-    fn entry(&self) -> Result<&'static ModelEntry, DictationError> {
-        self.catalogue.iter().find(|e| e.id == self.selected).ok_or_else(|| DictationError::Asr(format!("本地模型不在目录中：{}", self.selected)))
+    fn entry(&self) -> Result<Model, DictationError> {
+        store::find_model(&self.root.get(), self.catalogue, &self.selected).map_err(|_| DictationError::Asr(format!("本地模型不在目录中：{}", self.selected)))
     }
 }
 
 /// Load `entry` from `dir` for `key`, logging what it took.
-fn load(loader: &dyn RecognizerLoader, entry: &ModelEntry, dir: &Path, key: &Key) -> Result<Box<dyn Recognizer>, String> {
+fn load(loader: &dyn RecognizerLoader, entry: &Model, dir: &Path, key: &Key) -> Result<Box<dyn Recognizer>, String> {
     let started = Instant::now();
     let recognizer = loader.load(entry, dir, key.language.as_deref(), &key.compute)?;
     tracing::info!(
-        model = entry.id,
+        model = %entry.id,
         language = ?key.language,
         compute = ?key.compute,
         backend = %recognizer.backend(),
@@ -433,7 +435,7 @@ fn load(loader: &dyn RecognizerLoader, entry: &ModelEntry, dir: &Path, key: &Key
 struct Job {
     shared: Arc<Shared>,
     loader: Arc<dyn RecognizerLoader>,
-    entry: &'static ModelEntry,
+    entry: Model,
     dir: PathBuf,
     language: Option<String>,
     compute: Compute,
@@ -467,7 +469,7 @@ impl Job {
         let pieces = crate::segmenter::pieces(&samples, sample_rate, self.entry.max_piece, &self.pieces_vad);
         if pieces.len() > 1 {
             tracing::info!(
-                model = self.entry.id,
+                model = %self.entry.id,
                 pieces = pieces.len(),
                 max_piece_s = self.entry.max_piece.as_secs(),
                 "input longer than the model takes; cut where it pauses"
@@ -480,7 +482,7 @@ impl Job {
             Ok(text) => Ok((text, off)),
             Err(Failed { error, on_gpu: true }) if error.kind.is_device() => {
                 let now_off = self.shared.gpu.lock().failed(Instant::now());
-                tracing::warn!(model = self.entry.id, kind = error.kind.as_str(), error = %error, gpu_off = now_off, "the GPU failed; recognising on the CPU");
+                tracing::warn!(model = %self.entry.id, kind = error.kind.as_str(), error = %error, gpu_off = now_off, "the GPU failed; recognising on the CPU");
                 let cpu = Compute { device: LocalDevice::Cpu, gpu: None, ..compute };
                 match self.attempt(&pieces, &samples, sample_rate, &cpu) {
                     Ok(text) => Ok((text, Some(if now_off { AsrNote::GpuOffUntilRestart } else { AsrNote::GpuFailedRanOnCpu }))),
@@ -496,7 +498,7 @@ impl Job {
 
     /// Recognise every piece on one instance loaded for `compute`; the pieces' texts put together.
     fn attempt(&self, pieces: &[Range<usize>], samples: &[f32], sample_rate: u32, compute: &Compute) -> Result<String, Failed> {
-        let key = Key { id: self.entry.id.to_owned(), language: self.language.clone(), compute: compute.clone() };
+        let key = Key { id: self.entry.id.clone(), language: self.language.clone(), compute: compute.clone() };
         let mut lease = self.lease(&key)?;
         // sherpa-onnx (room for a second instance) cannot stop a decode: once the take is
         // cancelled, its instance holds back no other model or language while it runs on. A
@@ -515,7 +517,7 @@ impl Job {
             let started = Instant::now();
             match recognizer.transcribe(sample_rate, &samples[piece.clone()], &self.abort) {
                 Ok(text) => {
-                    tracing::info!(model = self.entry.id, samples = piece.len(), infer_ms = started.elapsed().as_millis() as u64, "local transcription done");
+                    tracing::info!(model = %self.entry.id, samples = piece.len(), infer_ms = started.elapsed().as_millis() as u64, "local transcription done");
                     texts.push((piece.start as u64, piece.end as u64, Some(text)));
                 }
                 Err(error) => {
@@ -523,7 +525,7 @@ impl Job {
                         // The model itself: none of its instances is used again.
                         LocalFailure::Model => {
                             lease.discard();
-                            self.shared.pool.evict(self.entry.id);
+                            self.shared.pool.evict(&self.entry.id);
                         }
                         // A run the take's own cancel stopped: no fault of the instance.
                         _ if error.by_cancel => {}
@@ -533,7 +535,7 @@ impl Job {
                             lease.discard()
                         }
                     }
-                    tracing::warn!(model = self.entry.id, kind = error.kind.as_str(), on_gpu, error = %error, "local transcription failed");
+                    tracing::warn!(model = %self.entry.id, kind = error.kind.as_str(), on_gpu, error = %error, "local transcription failed");
                     return Err(Failed { error, on_gpu });
                 }
             }
@@ -547,7 +549,7 @@ impl Job {
         let deadline = Instant::now() + self.lock_wait;
         match pool.acquire(key, cap(self.entry.engine), deadline) {
             Some(Grant::Ready(loaded)) => Ok(Lease::new(pool.clone(), loaded)),
-            Some(Grant::Load) => match load(self.loader.as_ref(), self.entry, &self.dir, key) {
+            Some(Grant::Load) => match load(self.loader.as_ref(), &self.entry, &self.dir, key) {
                 Ok(recognizer) => Ok(Lease::new(pool.clone(), pool.loaded(key.clone(), recognizer))),
                 Err(e) => {
                     pool.load_failed(key);
@@ -555,7 +557,7 @@ impl Job {
                 }
             },
             None => {
-                tracing::warn!(model = self.entry.id, wait_s = self.lock_wait.as_secs(), "every recogniser stayed busy");
+                tracing::warn!(model = %self.entry.id, wait_s = self.lock_wait.as_secs(), "every recogniser stayed busy");
                 Err(Failed { error: RecognizeError::other(BUSY), on_gpu: false })
             }
         }
@@ -568,7 +570,7 @@ impl StreamingTranscriber for LocalStream {
     fn open(&self, language: Option<&str>) -> Result<Box<dyn StreamingSession>, DictationError> {
         let job = self.0.job(language)?;
         let compute = job.shared.gpu.lock().compute(&job.compute);
-        let key = Key { id: job.entry.id.to_owned(), language: job.language.clone(), compute };
+        let key = Key { id: job.entry.id.clone(), language: job.language.clone(), compute };
         let mut lease = job.lease(&key).map_err(|f| DictationError::LocalFailed { failure: f.error.kind, detail: f.error.message })?;
         lease.recognizer().ok_or_else(|| DictationError::Asr("本地模型未加载".into()))?.open_stream()
     }
@@ -596,7 +598,7 @@ impl Transcriber for LocalTranscriber {
     async fn transcribe(&self, wav: &[u8], language: Option<&str>, _glossary: &[String]) -> Result<Transcript, DictationError> {
         let started = Instant::now();
         let job = self.job(language)?;
-        let entry = job.entry;
+        let entry = job.entry.clone();
         let (samples, sample_rate) = decode_wav(wav).map_err(DictationError::Asr)?;
         if samples.is_empty() {
             return Err(DictationError::NoSpeech);
@@ -618,7 +620,7 @@ impl Transcriber for LocalTranscriber {
         Ok(Transcript {
             text: text.trim().to_owned(),
             latency_ms,
-            model: Some(entry.name.to_owned()),
+            model: Some(entry.name.clone()),
             backend_note,
             provider: None,
             fallback: None,
@@ -728,17 +730,16 @@ mod tests {
         assert_eq!(MIN_INPUT, Duration::from_millis(1250));
         assert!(format!("{DefaultLoader:?}").contains("DefaultLoader"));
         let dir = tempfile::tempdir().unwrap();
-        let Err(err) = DefaultLoader.load(crate::catalogue::streaming_entry(), dir.path(), None, &Compute::default()) else {
-            panic!("a streaming model is not offline")
-        };
+        let streaming_model = Model::from(crate::catalogue::streaming_entry());
+        let Err(err) = DefaultLoader.load(&streaming_model, dir.path(), None, &Compute::default()) else { panic!("a streaming model is not offline") };
         assert!(err.contains("实时预览模型不能识别整段录音"), "{err}");
-        let Err(err) = DefaultLoader.load(crate::catalogue::vad_entry(), dir.path(), None, &Compute::default()) else { panic!("a VAD is not a recogniser") };
+        let vad_model = Model::from(crate::catalogue::vad_entry());
+        let Err(err) = DefaultLoader.load(&vad_model, dir.path(), None, &Compute::default()) else { panic!("a VAD is not a recogniser") };
         assert!(err.contains("语音活动检测模型不能做整段识别"), "{err}");
         // The real families reach their loaders and fail on the missing files, naming the entry.
         for id in ["qwen3-asr-0.6b", "sense-voice-small", "paraformer-zh"] {
-            let Err(err) = DefaultLoader.load(crate::catalogue::entry(id).unwrap(), dir.path(), None, &Compute::default()) else {
-                panic!("{id} loaded from nothing")
-            };
+            let model = Model::from(crate::catalogue::entry(id).unwrap());
+            let Err(err) = DefaultLoader.load(&model, dir.path(), None, &Compute::default()) else { panic!("{id} loaded from nothing") };
             assert!(err.contains(id), "{id}: {err}");
         }
         assert_eq!(language_for(Engine::SenseVoice, None), Some("auto"));
@@ -913,9 +914,9 @@ mod tests {
     }
 
     impl RecognizerLoader for FakeLoader {
-        fn load(&self, entry: &ModelEntry, dir: &Path, language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
+        fn load(&self, entry: &Model, dir: &Path, language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
             self.loads.fetch_add(1, Ordering::SeqCst);
-            assert!(dir.ends_with(entry.id));
+            assert!(dir.ends_with(&entry.id));
             self.computes.lock().push(compute.clone());
             if self.fail {
                 return Err("onnxruntime: bad model".into());
@@ -924,7 +925,7 @@ mod tests {
                 return DefaultLoader.load(entry, dir, language, compute);
             }
             let backend = if compute.device == LocalDevice::Gpu { "Vulkan0" } else { "CPU" };
-            Ok(Box::new(Echo { id: entry.id.to_owned(), language: language.map(str::to_owned), backend: backend.to_owned(), script: self.script.clone() }))
+            Ok(Box::new(Echo { id: entry.id.clone(), language: language.map(str::to_owned), backend: backend.to_owned(), script: self.script.clone() }))
         }
     }
 

@@ -29,6 +29,7 @@ import type {
   InjectPreflight,
   MirrorEntry,
   MirrorProfile,
+  ModelTerms,
   LevelFrame,
   MutationCommand,
   PasteOutcome,
@@ -245,6 +246,9 @@ export interface Backend {
    *  what they prohibit (`policy`) in the browser; the shell takes the address from the core's
    *  catalogue. */
   modelTermsOpen(id: string, link: "terms" | "policy"): Promise<void>;
+  /** `model_terms_source_open`: the same pages for a model kind shown in an add-model preview,
+   *  before the model has an installed id. */
+  modelTermsSourceOpen(terms: ModelTerms, link: "terms" | "policy"): Promise<void>;
   /** 更改位置 (`models_location_choose`, docs/dictation.md §10.9): the shell's folder dialog,
    *  titled `title`, then the move of the model library into the folder chosen; `false` when the
    *  dialog was closed. The move reports through `models_location` events. */

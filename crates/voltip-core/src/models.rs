@@ -107,6 +107,18 @@ pub enum PackageProblem {
     },
 }
 
+/// A model source safe for logs: URL queries, fragments and credentials are removed.
+pub fn redacted_model_source(source: &str) -> String {
+    let trimmed = source.trim();
+    let base = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
+    if let Some((scheme, rest)) = base.split_once("://") {
+        let host_and_path = rest.rsplit_once('@').map_or(rest, |(_, after)| after);
+        format!("{scheme}://{host_and_path}")
+    } else {
+        base.to_owned()
+    }
+}
+
 /// Why a model download did not install the model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelDownloadError {
@@ -276,11 +288,196 @@ pub struct Relocated {
     pub leftovers: Vec<PathBuf>,
 }
 
+/// The kind of source a user added a model from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSourceKind {
+    /// A GitHub repository folder page.
+    GithubFolder,
+    /// A GitHub file page.
+    GithubFile,
+    /// A raw GitHub file link.
+    GithubRaw,
+    /// A Hugging Face repository or folder page.
+    HuggingFaceFolder,
+    /// A Hugging Face file page or resolve link.
+    HuggingFaceFile,
+    /// A local directory.
+    LocalFolder,
+    /// A local file.
+    LocalFile,
+    /// Any other direct file link.
+    Url,
+}
+
+impl ModelSourceKind {
+    /// Wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::GithubFolder => "github_folder",
+            Self::GithubFile => "github_file",
+            Self::GithubRaw => "github_raw",
+            Self::HuggingFaceFolder => "huggingface_folder",
+            Self::HuggingFaceFile => "huggingface_file",
+            Self::LocalFolder => "local_folder",
+            Self::LocalFile => "local_file",
+            Self::Url => "url",
+        }
+    }
+}
+
+/// One file that would be fetched or copied for a candidate model.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewFile {
+    /// File name in the model directory.
+    pub name: String,
+    /// Size in bytes.
+    pub size_bytes: u64,
+    /// Where it comes from, in words (the file name, a repository path, or a public source).
+    pub source: String,
+}
+
+/// One dependency a candidate needs besides its own files (for example Silero VAD).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewDependency {
+    /// File name in the model directory.
+    pub name: String,
+    /// Size in bytes.
+    pub size_bytes: u64,
+    /// Where it comes from, in words.
+    pub source: String,
+    /// Why the dependency is needed.
+    pub note: String,
+}
+
+/// One model found at a user-supplied source, ready to be installed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceCandidate {
+    /// Stable key inside the preview (the model's path or file name).
+    pub key: String,
+    /// Suggested display name for the model card.
+    pub name: String,
+    /// The default recogniser family.
+    pub engine: String,
+    /// Every family the user may choose when the source is ambiguous; empty means only `engine`.
+    #[serde(default)]
+    pub engine_options: Vec<String>,
+    /// Product tier.
+    pub tier: String,
+    /// Model capabilities.
+    pub capabilities: Vec<String>,
+    /// ISO language codes known before installing; empty when read from the model at install.
+    #[serde(default)]
+    pub languages: Vec<String>,
+    /// One line for the confirmation.
+    pub description: String,
+    /// Files of the model itself.
+    pub files: Vec<PreviewFile>,
+    /// Dependencies the install also brings.
+    #[serde(default)]
+    pub dependencies: Vec<PreviewDependency>,
+    /// Bytes on disk once installed (files and dependencies).
+    pub total_bytes: u64,
+    /// The installed model with the same content, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing_id: Option<String>,
+    /// The terms the model comes under, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<crate::model_terms::ModelTermsView>,
+}
+
+/// What a user-supplied source offers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelSourcePreview {
+    /// The source as entered (without credentials or query strings when shown in logs).
+    pub source: String,
+    /// What kind of source it was parsed as.
+    pub kind: ModelSourceKind,
+    /// The pinned revision (commit SHA) for a repository source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// A short human-readable label of the resolved source (never a secret).
+    pub label: String,
+    /// Recognised speech models; companion files such as VAD or language detection are folded into
+    /// their models or hidden.
+    pub candidates: Vec<SourceCandidate>,
+}
+
+/// A request to install one candidate of a previewed source.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelSourceInstall {
+    /// The source as the user entered it.
+    pub source: String,
+    /// The preview's candidate key.
+    pub candidate: String,
+    /// The chosen family when the source allowed more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    /// The pinned revision shown in the preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
+/// Where the add-model flow is (`UiState.model_add`). Transient: never persisted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelAddView {
+    /// The source currently previewed or installed.
+    #[serde(default)]
+    pub source: String,
+    /// Its progress through preview and install.
+    #[serde(default)]
+    pub status: ModelAddStatus,
+    /// The parsed source while installing or after a preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ModelSourcePreview>,
+    /// Download/verification progress while installing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<ModelInstallState>,
+    /// The installed model's id once done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_id: Option<String>,
+}
+
+impl ModelAddView {
+    /// Nothing previewed or installing (left off the wire when idle).
+    pub fn is_idle(&self) -> bool {
+        self.status == ModelAddStatus::Idle && self.source.is_empty() && self.preview.is_none() && self.progress.is_none() && self.installed_id.is_none()
+    }
+}
+
+/// State of the add-model flow.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ModelAddStatus {
+    /// Nothing happening.
+    #[default]
+    Idle,
+    /// Reading the source's metadata (no model bytes fetched).
+    Previewing,
+    /// The source was read and offers models.
+    Previewed,
+    /// Installing the chosen candidate.
+    Installing {
+        /// The candidate's key.
+        candidate: String,
+    },
+    /// Installed; the new card is in the library.
+    Installed {
+        /// The installed model's id.
+        id: String,
+    },
+    /// Preview or install failed; `message` says why.
+    Failed {
+        /// What went wrong, in words.
+        message: String,
+    },
+}
+
 /// The model library as the core drives it. Implemented by `voltip_asr_local::ModelStore`.
 #[async_trait]
 pub trait ModelManager: Send + Sync {
-    /// Every catalogue entry with its install state. `active` is left `false`: the core knows the
-    /// settings.
+    /// Every catalogue entry and imported model with its install state. `active` is left `false`:
+    /// the core knows the settings.
     fn scan(&self) -> Vec<ModelState>;
 
     /// Fetch and verify `id`. Progress goes to `progress`; `cancel` stops it between chunks (the
@@ -294,6 +491,16 @@ pub trait ModelManager: Send + Sync {
     /// check every catalogue file's size and sha256 there and write the manifest. `progress`
     /// receives `Verifying`.
     async fn import(&self, id: &str, progress: ProgressSink) -> Result<ModelInstallState, ModelImportError>;
+
+    /// List the speech models a user-supplied source (link or local path) offers, reading only
+    /// metadata. `cancel` stops network work.
+    async fn preview_source(&self, source: &str, cancel: CancelToken) -> Result<ModelSourcePreview, String>;
+
+    /// Install one candidate of a previewed source: fetch/copy into a temporary folder, verify
+    /// hashes, validate it with the engine's real loader, then publish it into the library at its
+    /// own id. Returns `Installed` with the existing model's path when the same content is already
+    /// there.
+    async fn install_source(&self, request: ModelSourceInstall, progress: ProgressSink, cancel: CancelToken) -> Result<ModelInstallState, ModelDownloadError>;
 
     /// The folder the library is in now (`<models root>`).
     fn root(&self) -> PathBuf;

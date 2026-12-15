@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 use std::time::Instant;
-use voltip_asr_local::{Abort, Compute, DefaultLoader, RecognizerLoader, entry};
+use voltip_asr_local::{Abort, Compute, DefaultLoader, Model, RecognizerLoader, entry};
 
 #[test]
 #[ignore = "requires explicitly downloaded native TinyASR model"]
@@ -17,7 +17,7 @@ fn native_cpu_load_and_whole_recording() {
     let id = std::env::var("VOLTIP_TINY_MODEL_ID").unwrap_or_else(|_| "tinyasr-en-fa".into());
     let entry = entry(&id).expect("catalogue id");
     let started = Instant::now();
-    let mut recognizer = DefaultLoader.load(entry, &dir, None, &Compute::default()).unwrap();
+    let mut recognizer = DefaultLoader.load(&Model::from(entry), &dir, None, &Compute::default()).unwrap();
     println!("model={} cold_load_ms={} backend={}", id, started.elapsed().as_millis(), recognizer.backend());
     assert_eq!(recognizer.backend(), "CPU");
     let (audio, rate) = if let Ok(wav) = std::env::var("VOLTIP_TINY_WAV") {

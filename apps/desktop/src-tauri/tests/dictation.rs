@@ -322,7 +322,7 @@ async fn build_clients_local_mode_selects_the_model_and_needs_no_endpoint() {
 /// change to another model warms that one (one model in memory at a time).
 #[tokio::test]
 async fn the_engine_warms_the_selected_local_model_before_the_first_take() {
-    use voltip_asr_local::{Abort, CATALOGUE, CATALOGUE_VERSION, Compute, MANIFEST_FILE, Manifest, ModelEntry, RecognizeError, Recognizer, RecognizerLoader};
+    use voltip_asr_local::{Abort, CATALOGUE, CATALOGUE_VERSION, Compute, MANIFEST_FILE, Manifest, Model, RecognizeError, Recognizer, RecognizerLoader};
     struct Silent;
     impl Recognizer for Silent {
         fn transcribe(&mut self, _sample_rate: u32, _samples: &[f32], _abort: &Abort) -> Result<String, RecognizeError> {
@@ -331,7 +331,7 @@ async fn the_engine_warms_the_selected_local_model_before_the_first_take() {
     }
     struct Counting(Arc<Mutex<Vec<String>>>);
     impl RecognizerLoader for Counting {
-        fn load(&self, entry: &ModelEntry, _dir: &std::path::Path, _language: Option<&str>, _compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
+        fn load(&self, entry: &Model, _dir: &std::path::Path, _language: Option<&str>, _compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
             self.0.lock().push(entry.id.to_owned());
             Ok(Box::new(Silent))
         }

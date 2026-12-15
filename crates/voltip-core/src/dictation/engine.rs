@@ -1375,6 +1375,7 @@ impl DictationEngine {
             home_terms: Arc::new(Vec::new()),
             home_conversation: None,
         };
+        engine.sync_streaming_model();
         engine.warm_streaming(engine.output_mode);
         engine.warm_transcriber();
         (engine, rx)
@@ -1579,8 +1580,17 @@ impl DictationEngine {
         {
             self.arm(dwell, |session| Internal::DwellOver { session });
         }
+        self.sync_streaming_model();
         self.warm_streaming(self.output_mode);
         self.warm_transcriber();
+    }
+
+    /// Tell the library's streaming port which preview model the configuration resolved, before
+    /// warming it. Runs on construction and every configuration change (selection, install, move).
+    fn sync_streaming_model(&self) {
+        if let (Some(streaming), Some(model)) = (&self.streaming, &self.engines.streaming_model) {
+            streaming.select_model(&model.id);
+        }
     }
 
     /// The live sources of a take in `mode` (docs/dictation.md §11.10): the configuration's, as the
@@ -6052,6 +6062,53 @@ mod tests {
         assert!(!engine.on_internal(rx.recv().await.unwrap()).is_empty(), "ready");
         assert!(engine.on_internal(rx.recv().await.unwrap()).is_empty());
         drop(engine);
+    }
+
+    /// A chosen preview model reaches the streaming port before it is warmed, and changing the
+    /// choice on a later configuration selects the new one. The preview choice does not change the
+    /// dictation model.
+    #[tokio::test(start_paused = true)]
+    async fn the_selected_preview_model_reaches_the_streaming_port_before_warm() {
+        use crate::models::{CAPABILITY_STREAMING, DEFAULT_LOCAL_MODEL_ID, ModelInstallState, ModelState};
+        let custom = ModelState {
+            id: "imported-zipformer".into(),
+            name: "Imported Zipformer".into(),
+            engine: "zipformer_streaming".into(),
+            tier: "streaming".into(),
+            capabilities: vec![CAPABILITY_STREAMING.into()],
+            languages: vec!["zh".into(), "en".into()],
+            size_bytes: 169_000_000,
+            description: "imported preview".into(),
+            recommended: false,
+            repo: "example".into(),
+            dir: "/fake/models/imported-zipformer".into(),
+            files: Vec::new(),
+            package: None,
+            terms: None,
+            active: false,
+            state: ModelInstallState::Installed { path: "/fake/models/imported-zipformer".into(), installed_at: 1 },
+        };
+        let library = FakeModels::new(1).with_installed(FAKE_STREAMING_MODEL_ID).with_model(custom).scan();
+        let selected = |id: &str| {
+            let settings = EngineSettings {
+                asr_provider: crate::ProviderId::Local,
+                refine_enabled: false,
+                local_preview_model: Some(id.to_owned()),
+                ..EngineSettings::default()
+            };
+            ResolvedEngines::resolve_with_models(&settings, &UserSecrets::default(), &TEST_BUILT_IN, &library)
+        };
+        let streaming = Arc::new(FakeStreaming::script());
+        let (levels_tx, _levels) = broadcast::channel(64);
+        let ports = DictationPorts {
+            streaming: Some(streaming.clone()),
+            ..ports_with(Arc::new(FakeAudio::speech()), Arc::new(FakeTranscriber::ok("a")), None, Arc::new(FakeInjector::paste()))
+        };
+        let (mut engine, _rx) = DictationEngine::new(ports, &selected("imported-zipformer"), levels_tx);
+        assert_eq!(streaming.selected_models(), vec!["imported-zipformer".to_owned()]);
+        assert_eq!(engine.engines.local_model.as_ref().map(|m| m.id.as_str()), Some(DEFAULT_LOCAL_MODEL_ID));
+        engine.configure(&selected(FAKE_STREAMING_MODEL_ID));
+        assert_eq!(streaming.selected_models(), vec!["imported-zipformer".to_owned(), FAKE_STREAMING_MODEL_ID.to_owned()]);
     }
 
     /// `CaptureReady` (docs/dictation.md §11): the device's first samples flip `Listening.ready`

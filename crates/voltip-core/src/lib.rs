@@ -58,9 +58,10 @@ pub use history::{
 };
 pub use hotkey::{DEFAULT_EDIT_HOTKEY, DEFAULT_HOTKEY, Hotkey, HotkeyError, Modifier, SoloKey, SoloLoss};
 pub use models::{
-    CAPABILITY_OFFLINE, CAPABILITY_STREAMING, CAPABILITY_VAD, CAPABILITY_WHOLE_TAKE_ONLY, CancelToken, DEFAULT_LOCAL_MODEL_ID, ModelDownloadError,
-    ModelFileView, ModelImportError, ModelInstallState, ModelManager, ModelPackageView, ModelState, PackageProblem, ProgressSink, RelocateCommit,
-    RelocateProgress, Relocated,
+    CAPABILITY_OFFLINE, CAPABILITY_STREAMING, CAPABILITY_VAD, CAPABILITY_WHOLE_TAKE_ONLY, CancelToken, DEFAULT_LOCAL_MODEL_ID, ModelAddStatus, ModelAddView,
+    ModelDownloadError, ModelFileView, ModelImportError, ModelInstallState, ModelManager, ModelPackageView, ModelSourceInstall, ModelSourceKind,
+    ModelSourcePreview, ModelState, PackageProblem, PreviewDependency, PreviewFile, ProgressSink, RelocateCommit, RelocateProgress, Relocated, SourceCandidate,
+    redacted_model_source,
 };
 pub use presets::{BuiltinPreset, CustomPreset, PresetDraft, PresetError, PresetId, PresetRef, PresetTrial, PresetTryOutcome, TakePreset};
 pub use providers::{

@@ -62,7 +62,7 @@ pub const DEV_DATA_DIR_ENV: &str = "VOLTIP_DEV_DATA_DIR";
 /// (`packages/shared/src/schema.ts` `CommandArgs`) and the IPC fixtures
 /// (`packages/shared/src/fixtures/ipc/commands.json`) must name exactly this set; `tests/ipc.rs`
 /// checks all three against each other.
-pub const COMMANDS: [&str; 181] = [
+pub const COMMANDS: [&str; 185] = [
     "core_state",
     "pairing_start",
     "pairing_join_code",
@@ -162,10 +162,14 @@ pub const COMMANDS: [&str; 181] = [
     "model_cancel",
     "model_remove",
     "model_import",
+    "model_source_preview",
+    "model_source_install",
+    "model_source_cancel",
     "model_folder_open",
     "model_link_open",
     "model_terms_accept",
     "model_terms_open",
+    "model_terms_source_open",
     "models_location_choose",
     "models_location_reset",
     "models_location_cancel",
@@ -1023,6 +1027,24 @@ fn model_import(bridge: tauri::State<'_, Bridge>, id: String) -> Result<(), Stri
     Ok(bridge.dispatch(UiCommand::ModelImport { id })?)
 }
 
+/// Read a link or local path and list compatible speech models; events arrive as `model_add`.
+#[tauri::command]
+fn model_source_preview(bridge: tauri::State<'_, Bridge>, source: String) -> Result<(), String> {
+    Ok(bridge.dispatch(UiCommand::ModelSourcePreview { source })?)
+}
+
+/// Install the chosen candidate from the current preview; progress arrives as `model_add` events.
+#[tauri::command]
+fn model_source_install(bridge: tauri::State<'_, Bridge>, candidate: String, engine: Option<String>, accept_terms: Option<bool>) -> Result<(), String> {
+    Ok(bridge.dispatch(UiCommand::ModelSourceInstall { candidate, engine, accept_terms: accept_terms.unwrap_or(false) })?)
+}
+
+/// Stop a running source preview or install.
+#[tauri::command]
+fn model_source_cancel(bridge: tauri::State<'_, Bridge>) -> Result<(), String> {
+    Ok(bridge.dispatch(UiCommand::ModelSourceCancel)?)
+}
+
 /// Open the directory a manual download of model `id` goes into (created when missing).
 #[tauri::command]
 fn model_folder_open(bridge: tauri::State<'_, Bridge>, id: String) -> Result<(), String> {
@@ -1050,6 +1072,17 @@ fn model_terms_accept(bridge: tauri::State<'_, Bridge>, id: String) -> Result<()
 #[tauri::command]
 fn model_terms_open(bridge: tauri::State<'_, Bridge>, id: String, link: voltip_tauri_bridge::TermsLink) -> Result<(), String> {
     let url = bridge.model_terms_link(&id, link)?;
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Open the terms page for a model kind before it is installed from a source preview.
+#[tauri::command]
+fn model_terms_source_open(
+    bridge: tauri::State<'_, Bridge>,
+    terms: voltip_core::model_terms::ModelTerms,
+    link: voltip_tauri_bridge::TermsLink,
+) -> Result<(), String> {
+    let url = bridge.model_terms_source_link(terms, link);
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -2090,10 +2123,14 @@ pub fn build_app<R: Runtime>(
             model_cancel,
             model_remove,
             model_import,
+            model_source_preview,
+            model_source_install,
+            model_source_cancel,
             model_folder_open,
             model_link_open,
             model_terms_accept,
             model_terms_open,
+            model_terms_source_open,
             models_location_choose,
             models_location_reset,
             models_location_cancel,

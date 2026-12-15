@@ -735,11 +735,12 @@ pub struct HistoryEntry {
 |---|---|---|
 | `DictationPhase::listening` | `ready: bool`；`live?: { committed: [{ text, start_ms, end_ms }], current: string, degraded?: string }` | 设备已送出音频；流式预览（§11） |
 | `DictationPhase::processing` | `preview?: string` | 松开时带过来的 `committed + current`，终稿到达前显示 |
-| `EngineSettings` | `provider_preview: bool`、`local_preview: bool`（默认都为 `true`；旧文件的 `live_preview` 同时写入两者） | 「服务商的实时文字」「本地模型预览」两个开关（§11.10） |
+| `EngineSettings` | `provider_preview: bool`、`local_preview: bool`（默认都为 `true`；旧文件的 `live_preview` 同时写入两者）；`local_preview_model?: string` | 「服务商的实时文字」「本地模型预览」两个开关（§11.10）；实时预览单独选择的流式模型（§10.11） |
 | `EngineStatus` | `live_ready: bool`、`live_source`、`preview_source`、`preview_provider` | 流式听写有没有边说边识别的来源（两种流式输出方式能否生效）；按实际运行的输出方式（`effective_output_mode`），下一次听写的来源是谁、悬浮窗显示谁的文字、那是哪家服务商（§11.10） |
 | `LiveText` | `source`、`provider` | 这些文字的来源与服务商，悬浮窗的预览标签据此写明（§11.10） |
 | `LiveText` | `streaming: bool`、`switched: bool`（缺省 `false`，为假时不上线；2026-11-23） | 这次听写按流式输出方式运行，`degraded` 时余下的松开后补齐；「边说边输入」有一句发现换了窗口，余下的松开后复制。悬浮窗据此提示（§12） |
 | `ModelState` | `tier: "balanced" \| "accurate" \| "light" \| "streaming"`；`capabilities: ("offline" \| "streaming")[]` | 产品档位；能力（§10）。`silero-vad`（`tier: auxiliary`、`capabilities: ["vad"]`）**不进** `UiState.models`（§12） |
+| `UiState` / `UiEvent` | `model_add: ModelAddView` / `ModelAdd(ModelAddView)` | 从链接或本地路径添加模型的状态、预览候选、下载进度与结果（§10.11） |
 | `DictationPhase::listening` | `live.injected: usize` | `live_inject` 已粘贴的句数（§12） |
 | `DictationPhase::processing` | `stage: "finalizing"` | 流式模式等终稿（§12） |
 | `DictationPhase::done` | `mode: "whole_take" \| "streaming_final" \| "live_inject"`；`segments?: Segment[]`；`live_error?: string` | 终稿来源、流式句子、流式降级原因（§12） |
@@ -970,6 +971,18 @@ issue #192「模型下载，不能设置保存路径？C 盘满了」。用户�
   - 真显卡和 Metal（macOS）没有实测，Vulkan 只在 Mesa lavapipe 上跑过（§29.8）。
 - **门禁**：`dictation/markup.rs`（真实输出、句中节标题、未知记号）、`model_terms.rs`、`voltip-core/tests/models.rs`（同意前下载与导入被拒绝、写记录失败、重启后仍然有效）、`engines.rs`（`whole_take_only`、候补规则）、`dictation/engine.rs`（各种模式和场景模式按整段，场景回落的原因写明是模型；候补链不为它建客户端）、`serve/tests.rs`（拒绝及原因，不预热）、`history/export.rs`（段内换行的字幕）、`voltip-asr-local/tests/terms.rs`（构建镜像从不被请求、两种命令行规则）、`transcriber.rs`（分段拼好后再转换），以及真模型测试 `real_medasr_gguf_transcribes_a_dictation`（`#[ignore]`，样音用环境变量给出，不提交）。
 
+### 10.11 从链接或本地路径添加模型（2026-12-15）
+
+**目标**：在「语音模型 › 本机」里粘贴 GitHub / Hugging Face 的仓库、文件夹或文件链接、文件直链，或本机文件 / 文件夹路径，先列出兼容的语音模型与依赖，用户选定后安装到正常模型库；不重建应用，不需要用户重命名文件、计算哈希或手写 manifest。除内置目录外，用户导入的模型也能被 UI、CLI（`--list-models`、`--transcribe-file --model <id>`）和引擎按同一个 id 找到。
+
+- **模型描述（`voltip-asr-local/src/model.rs`）**：内置目录仍是静态 `ModelEntry` 表；运行时和加载器改为使用拥有所有权的 `Model`（由目录条目转换，或从导入目录的 `import.json` 读取）。`store::find_model(root, catalogue, id)` 同时查目录和 `<root>/<id>/import.json`，`LocalTranscriber`、`LocalStreamingTranscriber`、`ModelStore`、CLI 和 UI 都走这一条路径。导入模型放在 `<models root>/<id>/`，其中 `manifest.json` 记录文件大小与 sha256（和目录模型相同的完整安装校验），版本化的 `import.json`（`IMPORT_VERSION = 1`）记录来源、固定 revision、源标识、内容键、导入时间、条款和语言。`imported: true` 的模型不出现在内置目录的推荐/候补默认选择里。
+- **来源解析（`source.rs` `resolve`）**：文件提取与引擎兼容性分开。支持 GitHub 仓库 / tree / blob / raw、Hugging Face 仓库 / tree / blob / resolve、普通 HTTP(S) 文件、本机文件和文件夹。GitHub / Hugging Face 的来源列目录前先解析成固定 commit SHA，预览和安装都使用这一个 revision；只下载所列候选的文件，不把整仓或无关文件拉下来。预览只取元数据：文件大小来自仓库列表 / HF API / Range 头，GGUF 只读文件头解析 `general.architecture` 与 `general.name`，非语音架构（如 llama、VAD）被拒绝；`.tzf`/`.tzf.gz`、完整 Zipformer 集合（encoder / decoder / joiner / tokens，有 `bpe.model` 时一并归组）、带同目录 `tokens.txt` 的 ONNX、以及 GGUF 各成一个候选。辅助文件（Silero VAD、`tinylid`、`tinypar`、README 等）不显示为独立语音模型。TinyASR 模型优先使用同一目录里有效的 Silero VAD，否则使用钉在官方 TinyASR commit 上的 VAD 文件并在确认区列为依赖；下载前显示来源名称。路径名、文件名与 URL 做空值 / 遍历检查，含用户信息或私有 API 地址的链接被拒绝；日志和错误不记录 query / fragment / 凭据（`safe_source` / `redact`，请求错误用 `without_url`）。普通 URL、本机路径不作为稳定去重身份，重复由最终内容键判断。
+- **安装（`store.rs` `install_source`）**：先检查磁盘余量（含 `DISK_HEADROOM`），在 `<root>/.voltip-imports/<pid>-<nanos>-<n>/` 暂存目录下载或复制每个文件到 `.part`，按声明大小与已知 sha256 校验（本机或远程文件在写入时计算 sha256；HF LFS 和官方 VAD 还有固定 sha256），计算有效文件的内容键并查重：已有相同引擎和有效内容的模型直接返回已安装项，不创建第二份；随后用 `DefaultValidator` 调用真实加载器打开暂存目录（TinyASR 读取模型语言并校验 VAD，Zipformer 用 `OnlineRecognizer`，GGUF 用 transcribe.cpp，ONNX 用 sherpa-onnx），成功后才写 `manifest.json` / `import.json` 并原子重命名到 `<root>/<id>`；中途取消、校验失败、引擎拒绝或空间不足都删掉暂存目录，不改动原模型库和用户原文件。有效内容键忽略 VAD 等非权重依赖，并对压缩的 TinyASR `.tzf.gz` 按解压后内容计算，所以 `.tzf` / `.tzf.gz`、不同文件名、后来介绍的同一 raw 链接都能识别为同一个模型。安装期间 `ModelStore` 的 busy 状态为 `IMPORTING`（=3），与移动 `MOVING` 互斥；库移动时导入被拒绝，导入中移动也被拒绝。
+- **核心与 IPC**：`UiState.model_add` / `UiEvent::ModelAdd`（`ModelAddView { source, status, preview?, progress?, installed_id? }`；状态 `idle | previewing | previewed | installing { candidate } | installed { id } | failed { message }`）；核心命令 `ModelSourcePreview(source)`、`ModelSourceInstall { candidate, engine?, accept_terms }`、`ModelSourceCancel`，以及桌面壳的 `model_terms_source_open { terms, link }`。预览和安装在后台任务执行，进度用 `ModelInstallState::Downloading / Verifying` 节流推送，取消通过 `CancelToken` 协作停止；安装成功后重新扫描模型库，新卡片随 `models` 事件出现，不重启应用，也不自动改变听写模型。MedASR 等有条款的模型在确认区显示条款要点和两个链接，安装前要求同意；核心先把同意记录写入 `<data_dir>/model-terms.json` 再开始安装，未同意时拒绝。
+- **界面（`AddModel.tsx`）**：在 `LocalModels` 的卡片上方提供紧凑的来源输入框、检查 / 取消按钮、失败原因与修复提示；文件夹预览显示候选选择，只有一个候选时直接到确认区；确认区列出文件名、大小、来源、依赖、条款和（若可从名称看出）引擎家族，名称不明确的 ONNX 模型提供 SenseVoice / Paraformer 选择；已安装的同内容模型显示「已安装为 …」并可用「使用已安装的模型」，不重复安装。进度条之后卡片按普通模型卡片展示，点「使用此模型」才切换 `asr_provider = local` / `local_model`。流式 Zipformer 只出现在「实时预览」块。
+- **实时预览模型选择**：`EngineSettings.local_preview_model?: string` 独立于 `local_model`；`ResolvedEngines.streaming_model` 先选设置中指向的流式专用模型（`capabilities` 含 `streaming` 且不含 `offline`），否则回退到内置 `zipformer-stream-zh-en`，再否则取库里第一个流式专用模型。`StreamingTranscriber` 增加默认空实现 `select_model(&self, id: &str)`，核心在构造和每次 `configure` 时把解析出的 id 传给流式端口；`LocalStreamingTranscriber::select_model` 调用 `select` 切换并丢弃旧缓存，然后才 `warm`。删除当前选择的预览模型时核心清空 `local_preview_model` 并保存设置，避免后续无关设置保存被已不存在的 id 拒绝。
+- **测试与门禁**：`voltip-asr-local/tests/model_import.rs`（本机与远程 TinyASR、官方 VAD 依赖、语言、固定 revision、内容去重与同名不同内容、多个候选、ONNX / Zipformer 家族、损坏与截断、空间不足、取消、校验失败清理暂存、导入与移动互斥、移动后仍可用），`source.rs` 的单测（解析、GGUF 头、辅助文件隐藏、ONNX 分组、仅取元数据），`voltip-core/tests/models.rs`（预览 / 安装事件、条款同意、预览模型独立选择与删除清理），`dictation/engine.rs`（选择传给流式端口），桥接契约夹具（`model_add` 事件与三条命令），`voltip-desktop/tests/ipc.rs`，`AddModel.test.tsx` / `EnginesPane.test.tsx`，以及 `docs/site` 的中英文页面。真模型安装检查是手工 / `#[ignore]` 的，不进入普通 CI。
+
 ## 11. 流式识别（边说边出字，2026-09-25 契约）
 
 **目标**：按住热键说话时，胶囊实时显示识别中的文字（部分结果），松开后仍走完整流水线（整段音频 → 最终识别 → 润色 → 注入 → 历史）。这一版流式只改变**听写过程中的显示**，不改变最终文本的来源：最终文本以整段识别为准（本地 SenseVoice / Paraformer 或云端），流式只是预览，流式引擎不可用时行为与之前一致。之后的流式输出方式（§12）和服务商的实时识别模型（§11.9）用实时识别的句子作为最终文本，失败时退回整段识别；悬浮窗显示谁的文字由 §11.10 的两个开关决定。
@@ -992,6 +1005,8 @@ pub trait StreamingTranscriber: Send + Sync {
     fn open(&self, language: Option<&str>) -> Result<Box<dyn StreamingSession>, DictationError>;
     /// 后台预热（应用启动且下一次听写用本地模型、每次热键按下）；失败只记 warn。幂等。
     fn warm(&self);
+    /// 选择本地模型库里用于预览的模型（§10.11、§11.10）；构造和每次 configure 调用，默认空实现。
+    fn select_model(&self, _id: &str) {}
 }
 pub trait StreamingSession: Send {
     fn feed(&mut self, pcm16k: &[f32]);                          // accept_waveform + while is_ready { decode }
@@ -1002,7 +1017,7 @@ pub struct Segment { pub text: String, pub start_ms: u64, pub end_ms: u64 }
 pub trait LivePcm: Send { fn read(&mut self, out: &mut [f32]) -> usize; fn overrun(&self) -> bool; fn is_closed(&self) -> bool; }
 ```
 
-`AudioSource::start(device_id, on_level, on_ready, live)`；`Capture::live_pcm() -> Option<Box<dyn LivePcm>>`（桌面壳把 `voltip_audio::LiveConsumer` 包成 `LiveTap`，核心不依赖 rtrb）。`DictationPorts.streaming: Option<Arc<dyn StreamingTranscriber>>`：桌面壳总是插入 `LocalStreamingTranscriber`（同一模型库根目录），手机壳为 `None`；核心只在这次听写用到本地模型时使用它（`LivePlan.text` 或 `LivePlan.shown` 为 `Local`，§11.10；本地模型可用的条件是 `ResolvedEngines::local_preview_ready()`：`local_preview && 流式模型已安装`），并在这种情况下于构造 / `configure` / 每次 `start` 时调用 `warm()`。
+`AudioSource::start(device_id, on_level, on_ready, live)`；`Capture::live_pcm() -> Option<Box<dyn LivePcm>>`（桌面壳把 `voltip_audio::LiveConsumer` 包成 `LiveTap`，核心不依赖 rtrb）。`DictationPorts.streaming: Option<Arc<dyn StreamingTranscriber>>`：桌面壳总是插入 `LocalStreamingTranscriber`（同一模型库根目录），手机壳为 `None`；核心只在这次听写用到本地模型时使用它（`LivePlan.text` 或 `LivePlan.shown` 为 `Local`，§11.10；本地模型可用的条件是 `ResolvedEngines::local_preview_ready()`：`local_preview && 流式模型已安装`），并在这种情况下于构造 / `configure` / 每次 `start` 时调用 `warm()`；构造和 `configure` 在 `warm()` 前调用 `select_model(id)` 传入 `ResolvedEngines.streaming_model.id`（§10.11），`LocalStreamingTranscriber` 据此在缓存中切换预览模型，删除已选模型后回退到内置流式模型。
 
 **解码线程（`engine.rs` `run_live`，`spawn_blocking`）**：`CaptureStarted` 成功且 live 启用 → 取 `live_pcm()` → 线程内 `open()`；循环读 ≥ 1600 样本（100 ms）→ `feed` → `poll` 直到 `Idle`；`Partial` 经 `PartialThrottle` 节流 ≥ 80 ms 且文本有变才发 `Internal::Partial`，`Endpoint` 立即发 `Internal::Segment` 并重置节流；`open` 失败 / `overrun` / `Error` / 识别器 panic（`catch_unwind`）→ 一次 `Internal::StreamDegraded { reason }` 后线程结束；tap 关闭（录音停止或取消释放）→ `finish()` → `Internal::StreamFinished { result }`。每一轮先看 tap 是否已关闭，再读样本：读之前 tap 已关闭、而且这次没读到样本，线程才收尾。这样录音停止时最后推入的那一块也会喂给会话（2026-11-23 起，`regression_the_last_chunk_that_lands_while_the_tap_closes_is_fed`；此前先读后看，读完之后、查看之前推入的最后一块会被漏掉）。
 

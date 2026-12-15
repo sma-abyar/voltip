@@ -81,6 +81,9 @@ impl Runtime {
         if !self.downloads.is_empty() {
             return Err(CoreError::Invalid("models: 正在下载模型，请等下载完成或取消后再移动".into()));
         }
+        if self.model_add_job.is_some() || matches!(self.model_add.status, crate::models::ModelAddStatus::Installing { .. }) {
+            return Err(CoreError::Invalid("models: 正在安装模型，请等安装完成或取消后再移动".into()));
+        }
         let data_dir = self.config.data_dir.clone();
         let default = models_location::default_root(&data_dir);
         let to = to.unwrap_or_else(|| default.clone());

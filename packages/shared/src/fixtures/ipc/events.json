@@ -8781,6 +8781,166 @@
     "last": null
   },
   {
+    "type": "model_add",
+    "source": "",
+    "status": {
+      "kind": "idle"
+    }
+  },
+  {
+    "type": "model_add",
+    "source": "https://example.test/model.tzf",
+    "status": {
+      "kind": "previewing"
+    }
+  },
+  {
+    "type": "model_add",
+    "source": "https://github.com/dkaraush/tinyasr/tree/main/models",
+    "status": {
+      "kind": "previewed"
+    },
+    "preview": {
+      "source": "https://github.com/dkaraush/tinyasr/tree/main/models",
+      "kind": "github_folder",
+      "revision": "70ba462fabf7683f1da0252f8223a94396aca4f6",
+      "label": "dkaraush/tinyasr@70ba462/models",
+      "candidates": [
+        {
+          "key": "fa.tzf.gz",
+          "name": "TinyASR fa",
+          "engine": "tiny_asr",
+          "engine_options": [],
+          "tier": "light",
+          "capabilities": ["offline", "streaming"],
+          "languages": ["fa"],
+          "description": "TinyASR offline speech model; language codes are read from the model after install",
+          "files": [
+            {
+              "name": "fa.tzf.gz",
+              "size_bytes": 35815700,
+              "source": "dkaraush/tinyasr/models/fa.tzf.gz"
+            }
+          ],
+          "dependencies": [
+            {
+              "name": "silero_vad.onnx.gz",
+              "size_bytes": 1936861,
+              "source": "official TinyASR Silero VAD (github.com/dkaraush/tinyasr)",
+              "note": "Silero VAD v5/v6 needed by TinyASR"
+            }
+          ],
+          "total_bytes": 37752561
+        }
+      ]
+    },
+    "progress": {
+      "kind": "downloading",
+      "received": 1048576,
+      "total": 35815700,
+      "file": "fa.tzf.gz"
+    }
+  },
+  {
+    "type": "model_add",
+    "source": "https://github.com/dkaraush/tinyasr/tree/main/models",
+    "status": {
+      "kind": "installing",
+      "candidate": "fa.tzf.gz"
+    },
+    "preview": {
+      "source": "https://github.com/dkaraush/tinyasr/tree/main/models",
+      "kind": "github_folder",
+      "revision": "70ba462fabf7683f1da0252f8223a94396aca4f6",
+      "label": "dkaraush/tinyasr@70ba462/models",
+      "candidates": [
+        {
+          "key": "fa.tzf.gz",
+          "name": "TinyASR fa",
+          "engine": "tiny_asr",
+          "engine_options": [],
+          "tier": "light",
+          "capabilities": ["offline", "streaming"],
+          "languages": ["fa"],
+          "description": "TinyASR offline speech model; language codes are read from the model after install",
+          "files": [
+            {
+              "name": "fa.tzf.gz",
+              "size_bytes": 35815700,
+              "source": "dkaraush/tinyasr/models/fa.tzf.gz"
+            }
+          ],
+          "dependencies": [
+            {
+              "name": "silero_vad.onnx.gz",
+              "size_bytes": 1936861,
+              "source": "official TinyASR Silero VAD (github.com/dkaraush/tinyasr)",
+              "note": "Silero VAD v5/v6 needed by TinyASR"
+            }
+          ],
+          "total_bytes": 37752561
+        }
+      ]
+    },
+    "progress": {
+      "kind": "downloading",
+      "received": 1048576,
+      "total": 35815700,
+      "file": "fa.tzf.gz"
+    }
+  },
+  {
+    "type": "model_add",
+    "source": "https://github.com/dkaraush/tinyasr/tree/main/models",
+    "status": {
+      "kind": "installed",
+      "id": "tinyasr-fa"
+    },
+    "preview": {
+      "source": "https://github.com/dkaraush/tinyasr/tree/main/models",
+      "kind": "github_folder",
+      "revision": "70ba462fabf7683f1da0252f8223a94396aca4f6",
+      "label": "dkaraush/tinyasr@70ba462/models",
+      "candidates": [
+        {
+          "key": "fa.tzf.gz",
+          "name": "TinyASR fa",
+          "engine": "tiny_asr",
+          "engine_options": [],
+          "tier": "light",
+          "capabilities": ["offline", "streaming"],
+          "languages": ["fa"],
+          "description": "TinyASR offline speech model; language codes are read from the model after install",
+          "files": [
+            {
+              "name": "fa.tzf.gz",
+              "size_bytes": 35815700,
+              "source": "dkaraush/tinyasr/models/fa.tzf.gz"
+            }
+          ],
+          "dependencies": [
+            {
+              "name": "silero_vad.onnx.gz",
+              "size_bytes": 1936861,
+              "source": "official TinyASR Silero VAD (github.com/dkaraush/tinyasr)",
+              "note": "Silero VAD v5/v6 needed by TinyASR"
+            }
+          ],
+          "total_bytes": 37752561
+        }
+      ]
+    },
+    "installed_id": "tinyasr-fa"
+  },
+  {
+    "type": "model_add",
+    "source": "https://github.com/dkaraush/tinyasr/tree/main/models",
+    "status": {
+      "kind": "failed",
+      "message": "No compatible speech model was found at this source"
+    }
+  },
+  {
     "type": "settings",
     "schema": 1,
     "theme": "graphite",

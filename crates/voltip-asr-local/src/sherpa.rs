@@ -15,6 +15,7 @@ use voltip_core::dictation::{DictationError, LIVE_SAMPLE_RATE_HZ, Segment, Strea
 
 use crate::catalogue::{Engine, ModelEntry};
 use crate::compute::Compute;
+use crate::model::{Model, is_onnx, is_zipformer_part};
 use crate::streaming::{StreamingLoader, StreamingRecognizer};
 use crate::transcriber::{Abort, RecognizeError, Recognizer, RecognizerLoader, default_threads};
 use crate::vad::{MAX_SPEECH, MIN_SILENCE, MIN_SPEECH, SpeechSpan, THRESHOLD, VAD_SAMPLE_RATE_HZ, VadLoader, VoiceActivity, WINDOW_SAMPLES};
@@ -23,15 +24,39 @@ use crate::vad::{MAX_SPEECH, MIN_SILENCE, MIN_SPEECH, SpeechSpan, THRESHOLD, VAD
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SherpaLoader;
 
+fn pick_onnx<'a>(entry: &'a Model, role: &str) -> Option<&'a crate::model::ModelFileInfo> {
+    let mut matches: Vec<&crate::model::ModelFileInfo> =
+        entry.files().iter().filter(|f| !f.dependency && (if role.is_empty() { is_onnx(&f.name) } else { is_zipformer_part(&f.name, role) })).collect();
+    if role.is_empty() {
+        if let Some(exact) = matches.iter().find(|f| f.name.eq_ignore_ascii_case("model.int8.onnx")) {
+            return Some(*exact);
+        }
+        if let Some(exact) = matches.iter().find(|f| f.name.eq_ignore_ascii_case("model.onnx")) {
+            return Some(*exact);
+        }
+    } else if let Some(int8) = matches.iter().find(|f| f.name.to_ascii_lowercase().contains("int8")) {
+        return Some(*int8);
+    }
+    matches.sort_by(|a, b| a.name.cmp(&b.name));
+    matches.first().copied()
+}
+
+fn pick_tokens(entry: &Model) -> Option<&crate::model::ModelFileInfo> {
+    entry
+        .files()
+        .iter()
+        .find(|f| f.name.eq_ignore_ascii_case("tokens.txt"))
+        .or_else(|| entry.files().iter().find(|f| f.name.to_ascii_lowercase().ends_with("tokens.txt")))
+}
+
 impl RecognizerLoader for SherpaLoader {
-    fn load(&self, entry: &ModelEntry, dir: &Path, language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
+    fn load(&self, entry: &Model, dir: &Path, language: Option<&str>, compute: &Compute) -> Result<Box<dyn Recognizer>, String> {
         // sherpa-onnx runs these on the CPU only; the device choice does not apply, the threads do.
         let threads = compute.threads_or(default_threads());
-        let file = |name: &str| {
-            entry.file(name).map(|f| dir.join(f.name).to_string_lossy().into_owned()).ok_or_else(|| format!("{}: no {name} in the catalogue", entry.id))
-        };
-        let model = file("model.int8.onnx")?;
-        let tokens = file("tokens.txt")?;
+        let model_file = pick_onnx(entry, "").ok_or_else(|| format!("{}: no ONNX model file", entry.id))?;
+        let tokens_file = pick_tokens(entry).ok_or_else(|| format!("{}: no tokens.txt", entry.id))?;
+        let model = dir.join(&model_file.name).to_string_lossy().into_owned();
+        let tokens = dir.join(&tokens_file.name).to_string_lossy().into_owned();
         let mut config = OfflineRecognizerConfig::default();
         config.model_config.tokens = Some(tokens);
         config.model_config.num_threads = i32::try_from(threads).unwrap_or(1).max(1);
@@ -98,13 +123,18 @@ static TAIL_PADDING: [f32; TAIL_PADDING_SAMPLES] = [0.0; TAIL_PADDING_SAMPLES];
 pub struct SherpaStreamingLoader;
 
 impl StreamingLoader for SherpaStreamingLoader {
-    fn load(&self, entry: &ModelEntry, dir: &Path, threads: usize) -> Result<Arc<dyn StreamingRecognizer>, String> {
+    fn load(&self, entry: &Model, dir: &Path, threads: usize) -> Result<Arc<dyn StreamingRecognizer>, String> {
         if entry.engine != Engine::ZipformerStreaming {
             return Err(format!("{}: not a streaming model", entry.id));
         }
-        let file = |name: &str| {
-            entry.file(name).map(|f| dir.join(f.name).to_string_lossy().into_owned()).ok_or_else(|| format!("{}: no {name} in the catalogue", entry.id))
+        let file = |role: &str| {
+            let picked = pick_onnx(entry, role).ok_or_else(|| format!("{}: no {role} ONNX file", entry.id))?;
+            Ok::<_, String>(dir.join(&picked.name).to_string_lossy().into_owned())
         };
+        let encoder = file("encoder")?;
+        let decoder = file("decoder")?;
+        let joiner = file("joiner")?;
+        let tokens_file = pick_tokens(entry).ok_or_else(|| format!("{}: no tokens.txt", entry.id))?;
         let mut config = OnlineRecognizerConfig {
             decoding_method: Some("greedy_search".to_owned()),
             enable_endpoint: true,
@@ -113,12 +143,8 @@ impl StreamingLoader for SherpaStreamingLoader {
             rule3_min_utterance_length: RULE3_UTTERANCE_S,
             ..OnlineRecognizerConfig::default()
         };
-        config.model_config.transducer = OnlineTransducerModelConfig {
-            encoder: Some(file("encoder.int8.onnx")?),
-            decoder: Some(file("decoder.onnx")?),
-            joiner: Some(file("joiner.int8.onnx")?),
-        };
-        config.model_config.tokens = Some(file("tokens.txt")?);
+        config.model_config.transducer = OnlineTransducerModelConfig { encoder: Some(encoder), decoder: Some(decoder), joiner: Some(joiner) };
+        config.model_config.tokens = Some(dir.join(&tokens_file.name).to_string_lossy().into_owned());
         config.model_config.num_threads = i32::try_from(threads).unwrap_or(1).max(1);
         config.model_config.provider = Some("cpu".to_owned());
         let recognizer = OnlineRecognizer::create(&config).ok_or_else(|| format!("sherpa-onnx could not load {}", entry.id))?;
@@ -309,18 +335,20 @@ mod tests {
     #[test]
     fn loaders_refuse_the_other_families() {
         let dir = tempfile::tempdir().unwrap();
-        let gguf = crate::catalogue::entry("qwen3-asr-0.6b").unwrap();
-        let Err(err) = SherpaLoader.load(gguf, dir.path(), None, &Compute::default()) else { panic!("loaded a gguf with sherpa") };
-        assert!(err.contains("no model.int8.onnx"), "{err}");
-        assert_eq!(SherpaStreamingLoader.load(gguf, dir.path(), 1).err(), Some("qwen3-asr-0.6b: not a streaming model".into()));
-        let streaming = crate::catalogue::streaming_entry();
-        let Err(err) = SherpaLoader.load(streaming, dir.path(), None, &Compute::default()) else { panic!("loaded a streaming model offline") };
-        assert!(err.contains("no model.int8.onnx"), "{err}");
-        let vad = crate::catalogue::vad_entry();
-        assert_eq!(SherpaLoader.load(vad, dir.path(), None, &Compute::default()).err(), Some("silero-vad: no model.int8.onnx in the catalogue".into()));
-        assert_eq!(SherpaVadLoader.load(gguf, dir.path()).err(), Some("qwen3-asr-0.6b: not a VAD model".into()));
+        let gguf_entry = crate::catalogue::entry("qwen3-asr-0.6b").unwrap();
+        let gguf = Model::from(gguf_entry);
+        let Err(err) = SherpaLoader.load(&gguf, dir.path(), None, &Compute::default()) else { panic!("loaded a gguf with sherpa") };
+        assert!(err.contains("no ONNX model file"), "{err}");
+        assert_eq!(SherpaStreamingLoader.load(&gguf, dir.path(), 1).err(), Some("qwen3-asr-0.6b: not a streaming model".into()));
+        let streaming = Model::from(crate::catalogue::streaming_entry());
+        let Err(err) = SherpaLoader.load(&streaming, dir.path(), None, &Compute::default()) else { panic!("loaded a streaming model offline") };
+        assert!(err.contains("not a sherpa-onnx offline model"), "{err}");
+        let vad_entry = crate::catalogue::vad_entry();
+        let vad = Model::from(vad_entry);
+        assert_eq!(SherpaLoader.load(&vad, dir.path(), None, &Compute::default()).err(), Some("silero-vad: no ONNX model file".into()));
+        assert_eq!(SherpaVadLoader.load(gguf_entry, dir.path()).err(), Some("qwen3-asr-0.6b: not a VAD model".into()));
         // The right entry with no file on disk: sherpa-onnx refuses to load, no panic.
-        let Err(err) = SherpaVadLoader.load(vad, dir.path()) else { panic!("loaded a VAD from an empty directory") };
+        let Err(err) = SherpaVadLoader.load(vad_entry, dir.path()) else { panic!("loaded a VAD from an empty directory") };
         assert!(err.contains("silero-vad"), "{err}");
     }
 }

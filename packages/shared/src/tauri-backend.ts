@@ -14,6 +14,7 @@ import {
   type FeedbackDraft,
   type HistoryQueryArgs,
   type MutationCommand,
+  type ModelTerms,
   type PreviewDraft,
   type Permission,
   type GuidePage,
@@ -359,6 +360,10 @@ export class TauriBackend implements Backend {
 
   async modelTermsOpen(id: string, link: "terms" | "policy"): Promise<void> {
     await this.transport.invoke("model_terms_open", { id, link });
+  }
+
+  async modelTermsSourceOpen(terms: ModelTerms, link: "terms" | "policy"): Promise<void> {
+    await this.transport.invoke("model_terms_source_open", { terms, link });
   }
 
   async modelsLocationChoose(title: string): Promise<boolean> {

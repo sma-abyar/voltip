@@ -34,11 +34,13 @@ pub mod catalogue;
 pub mod cli;
 pub mod compute;
 mod gguf;
+pub mod model;
 pub mod pool;
 pub mod relocate;
 pub mod root;
 pub mod segmenter;
 mod sherpa;
+pub mod source;
 pub mod store;
 pub mod streaming;
 mod tiny;
@@ -49,11 +51,13 @@ pub use catalogue::{
     CATALOGUE, Capability, DEFAULT_MODEL_ID, Engine, ModelEntry, ModelFile, Package, STREAMING_MODEL_ID, Tier, VAD_MODEL_ID, entry, streaming_entry, vad_entry,
 };
 pub use compute::{Compute, GpuInfo, HardwareInfo, LocalDevice, hardware};
+pub use model::{IMPORT_METADATA_FILE, IMPORT_VERSION, ImportOrigin, ImportRecord, Model, ModelFileInfo};
 pub use pool::{GPU_STRIKE_WINDOW, LOCK_WAIT};
 pub use relocate::STAGING_SUFFIX;
 pub use root::ModelsRoot;
 pub use segmenter::{VadSegmenter, VadSegmenterFactory};
 pub use sherpa::TAIL_PADDING_SAMPLES;
+pub use source::RemoteHosts;
 pub use store::{
     CATALOGUE_VERSION, DISK_HEADROOM, FreeSpace, ImportError, MANIFEST_FILE, Manifest, ModelStore, RELEASE_BASE_URL, SlowSourcePolicy, Source, StoreError,
     bytes_to_fetch, release_base,

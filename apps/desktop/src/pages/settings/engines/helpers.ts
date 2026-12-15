@@ -169,9 +169,26 @@ export function offlineModelsByTier(models: readonly ModelState[]): ModelState[]
   return TIER_ORDER.flatMap((tier) => offline.filter((m) => m.tier === tier));
 }
 
+/** Every live-preview-only model (`streaming`, not `offline`), in the library's order. */
+export function streamingModels(models: readonly ModelState[]): ModelState[] {
+  return models.filter((m) => isStreamingModel(m) && !isRecognitionModel(m));
+}
+
 /** The live-preview model (`capabilities: ["streaming"]`); `undefined` on a core without one. */
 export function streamingModel(models: readonly ModelState[]): ModelState | undefined {
-  return models.find((m) => isStreamingModel(m) && !isRecognitionModel(m));
+  return streamingModels(models)[0];
+}
+
+/** The preview model the settings select: `local_preview_model` when it is a streaming-only model
+ *  in the library, else the bundled `zipformer-stream-zh-en`, else the first one. */
+export function activePreviewModelId(
+  models: readonly ModelState[],
+  localPreviewModel: string | null | undefined,
+): string | undefined {
+  const previews = streamingModels(models);
+  const wanted = localPreviewModel?.trim();
+  if (wanted !== undefined && wanted !== "" && previews.some((m) => m.id === wanted)) return wanted;
+  return previews.find((m) => m.id === "zipformer-stream-zh-en")?.id ?? previews[0]?.id;
 }
 
 /** What the 实时预览 block says (docs/dictation.md §11.10): whose words the pill shows (`showing`,

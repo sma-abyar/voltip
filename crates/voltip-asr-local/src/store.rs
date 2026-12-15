@@ -34,8 +34,10 @@ use voltip_core::{
     ProgressSink, RelocateCommit, RelocateProgress, Relocated,
 };
 
-use crate::catalogue::{CATALOGUE, ModelEntry, ModelFile, Package};
+use crate::catalogue::{CATALOGUE, Capability, Engine, ModelEntry, ModelFile, Package, Tier};
+use crate::model::{IMPORT_METADATA_FILE, IMPORT_VERSION, ImportOrigin, ImportRecord, Model};
 use crate::root::ModelsRoot;
+use crate::source::{FileOrigin, RemoteHosts, ResolvedCandidate};
 
 /// Name of the per-model manifest.
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -83,6 +85,8 @@ pub(crate) const IDLE: u8 = 0;
 pub(crate) const FETCHING: u8 = 1;
 /// [`ModelStore`]'s background work: moving the library (docs/dictation.md §10.9).
 pub(crate) const MOVING: u8 = 2;
+/// [`ModelStore`]'s background work: installing a model from a user source (staged import).
+pub(crate) const IMPORTING: u8 = 3;
 
 /// Reads the free bytes under a path.
 type FreeSpaceProbe = dyn Fn(&Path) -> std::io::Result<u64> + Send + Sync;
@@ -208,6 +212,37 @@ pub enum ImportError {
     Store(StoreError),
 }
 
+/// Validates a downloaded or copied model with the real engine before it is published into the
+/// library. The production one opens the model through its loader; tests replace it to run
+/// without model files.
+pub trait ModelValidator: Send + Sync {
+    /// Open `model` from `dir`; returns the languages read from the model when the engine knows
+    /// them (TinyASR), or `None`.
+    fn validate(&self, model: &Model, dir: &Path) -> Result<Option<Vec<String>>, String>;
+}
+
+/// The production validator: opens the model with the engine's real loader.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DefaultValidator;
+
+impl ModelValidator for DefaultValidator {
+    fn validate(&self, model: &Model, dir: &Path) -> Result<Option<Vec<String>>, String> {
+        match model.engine {
+            Engine::TinyAsr => crate::tiny::model_languages(model, dir).map(Some),
+            Engine::ZipformerStreaming => {
+                use crate::streaming::StreamingLoader as _;
+                crate::sherpa::SherpaStreamingLoader.load(model, dir, crate::streaming::STREAMING_THREADS).map(|_| None)
+            }
+            Engine::TranscribeCpp | Engine::SenseVoice | Engine::Paraformer => {
+                use crate::transcriber::RecognizerLoader as _;
+                let _recognizer = crate::transcriber::DefaultLoader.load(model, dir, None, &crate::compute::Compute::default())?;
+                Ok(None)
+            }
+            Engine::SileroVad => Err(format!("{}: a VAD file is a dependency, not a model", model.id)),
+        }
+    }
+}
+
 /// Why a library operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StoreError {
@@ -265,6 +300,9 @@ pub enum StoreError {
     /// The library is busy with something that cannot run alongside (a download and a move).
     #[error("{0}")]
     Busy(&'static str),
+    /// The downloaded/copied model could not be opened by its engine; nothing was published.
+    #[error("模型验证失败：{0}")]
+    Validation(String),
 }
 
 /// A [`PackageProblem`] in words (the log and the command line; the card has its own words).
@@ -309,7 +347,7 @@ impl From<std::io::Error> for StoreError {
 }
 
 /// The model library rooted at one directory.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ModelStore {
     pub(crate) root: ModelsRoot,
     pub(crate) catalogue: &'static [ModelEntry],
@@ -328,6 +366,16 @@ pub struct ModelStore {
     network: voltip_net::NetworkRef,
     /// A move renames folders when it can (tests turn it off to copy on one file system).
     pub(crate) renames: bool,
+    /// API and raw hosts for source links (tests point them at a local server).
+    hosts: RemoteHosts,
+    /// Opens a staged model with its real engine before publishing.
+    validator: Arc<dyn ModelValidator>,
+}
+
+impl std::fmt::Debug for ModelStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModelStore").field("root", &self.root).field("catalogue", &self.catalogue.len()).field("sources", &self.sources.len()).finish()
+    }
 }
 
 impl ModelStore {
@@ -348,7 +396,21 @@ impl ModelStore {
             free_space: FreeSpace::system(),
             network: voltip_net::NetworkRef::default(),
             renames: true,
+            hosts: RemoteHosts::default(),
+            validator: Arc::new(DefaultValidator),
         }
+    }
+
+    /// Replace the remote API hosts (tests point every service at a local mock server).
+    #[doc(hidden)]
+    pub fn with_remote_hosts(self, hosts: RemoteHosts) -> Self {
+        Self { hosts, ..self }
+    }
+
+    /// Replace the engine validator used before publishing an imported model (tests use a fake).
+    #[doc(hidden)]
+    pub fn with_import_validator(self, validator: Arc<dyn ModelValidator>) -> Self {
+        Self { validator, ..self }
     }
 
     /// Moves copy every folder, as between two disks (tests: their folders share one file system).
@@ -417,19 +479,27 @@ impl ModelStore {
         self.catalogue.iter().find(|e| e.id == id).ok_or_else(|| StoreError::UnknownModel(id.to_owned()))
     }
 
-    /// Every catalogue entry the UI shows as a card, with its install state (`active` left
-    /// `false`). Auxiliary entries are left out: they are dependencies, not choices.
+    /// Every catalogue entry and imported model the UI shows as a card, with its install state
+    /// (`active` left `false`). Auxiliary entries are left out: they are dependencies, not choices.
     pub fn scan(&self) -> Vec<ModelState> {
-        self.catalogue.iter().filter(|e| e.tier.is_visible()).map(|e| self.view(e)).collect()
+        let mut models: Vec<ModelState> = self.catalogue.iter().filter(|e| e.tier.is_visible()).map(|e| self.view(e)).collect();
+        for model in self.imported_models() {
+            models.push(self.view_model(&model));
+        }
+        models
     }
 
-    /// Every catalogue entry, auxiliary ones included, with its install state.
+    /// Every catalogue entry and imported model, auxiliary ones included, with its install state.
     pub fn scan_all(&self) -> Vec<ModelState> {
-        self.catalogue.iter().map(|e| self.view(e)).collect()
+        let mut models: Vec<ModelState> = self.catalogue.iter().map(|e| self.view(e)).collect();
+        for model in self.imported_models() {
+            models.push(self.view_model(&model));
+        }
+        models
     }
 
-    /// One entry as the UI sees it: its install state, its directory, and its files with the
-    /// public addresses a manual download can use (docs/dictation.md §10).
+    /// One catalogue entry as the UI sees it: its install state, its directory, and its files with
+    /// the public addresses a manual download can use (docs/dictation.md §10).
     fn view(&self, entry: &ModelEntry) -> ModelState {
         let dir = self.dir(entry.id);
         let mut state = entry.state(installed_state(&dir, entry));
@@ -439,6 +509,62 @@ impl ModelStore {
         // The package's official address: a build's own release host is never shown either.
         state.package = entry.package.map(|p| ModelPackageView { name: p.file_name().to_owned(), urls: vec![format!("{RELEASE_BASE_URL}/{}", p.path)] });
         state
+    }
+
+    /// One model (catalogue or imported) as the UI sees it.
+    fn view_model(&self, model: &Model) -> ModelState {
+        let dir = self.dir(&model.id);
+        let state = installed_model_state(&dir, model);
+        ModelState {
+            id: model.id.clone(),
+            name: model.name.clone(),
+            engine: model.engine.as_str().to_owned(),
+            tier: model.tier.as_str().to_owned(),
+            capabilities: model.capabilities.iter().map(|c| c.as_str().to_owned()).collect(),
+            languages: model.languages.clone(),
+            size_bytes: model.size_bytes(),
+            description: model.description.clone(),
+            recommended: model.recommended,
+            repo: model.repo.clone(),
+            dir: dir.to_string_lossy().into_owned(),
+            files: model.files().iter().map(|f| ModelFileView { name: f.name.clone(), size_bytes: f.size, urls: Vec::new() }).collect(),
+            package: None,
+            terms: model.terms.map(|kind| voltip_core::model_terms::ModelTermsView { kind, accepted: false }),
+            active: false,
+            state,
+        }
+    }
+
+    /// Every imported model whose directory holds valid metadata and an installed manifest, sorted
+    /// by id. Directories that are not models (hidden staging folders, foreign folders) are skipped.
+    pub fn imported_models(&self) -> Vec<Model> {
+        let root = self.root.get();
+        let entries = match std::fs::read_dir(&root) {
+            Ok(entries) => entries,
+            Err(_) => return Vec::new(),
+        };
+        let mut models = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(Some(model)) = Model::read_imported(&path) else { continue };
+            if model_installed(&path, &model) {
+                models.push(model);
+            }
+        }
+        models.sort_by(|a, b| a.id.cmp(&b.id));
+        models
+    }
+
+    /// Find a model by id in the catalogue or among imported models on disk.
+    pub fn find_model(&self, id: &str) -> Result<Model, StoreError> {
+        find_model(&self.root.get(), self.catalogue, id)
     }
 
     /// Where `file` of `entry` can be downloaded by hand: the public sources in their order.
@@ -501,10 +627,10 @@ impl ModelStore {
         if self.busy.load(Ordering::SeqCst) == MOVING { Err(StoreError::Busy("正在移动模型，请稍后再试")) } else { Ok(()) }
     }
 
-    /// Install state of one entry.
+    /// Install state of one catalogue or imported model.
     pub fn install_state(&self, id: &str) -> Result<ModelInstallState, StoreError> {
-        let entry = self.entry(id)?;
-        Ok(installed_state(&self.dir(id), entry))
+        let model = self.find_model(id)?;
+        Ok(installed_model_state(&self.dir(id), &model))
     }
 
     /// Fetch and verify every file of `id`; see the module documentation for the resume and
@@ -821,7 +947,8 @@ impl ModelStore {
             request = request.header(reqwest::header::RANGE, format!("bytes={}-", *received));
         }
         let mut response = tokio::select! {
-            r = request.send() => r.map_err(|e| StoreError::Download(e.to_string()))?,
+            // Never include the request URL in an error: a signed link may carry a token.
+            r = request.send() => r.map_err(|e| StoreError::Download(e.without_url().to_string()))?,
             () = cancel.cancelled() => return Err(StoreError::Cancelled),
         };
         let content_range =
@@ -872,7 +999,7 @@ impl ModelStore {
         let mut window = (Instant::now(), *received);
         loop {
             let chunk = tokio::select! {
-                c = response.chunk() => c.map_err(|e| StoreError::Download(e.to_string()))?,
+                c = response.chunk() => c.map_err(|e| StoreError::Download(e.without_url().to_string()))?,
                 () = cancel.cancelled() => {
                     out.flush().await?;
                     return Err(StoreError::Cancelled);
@@ -909,9 +1036,9 @@ impl ModelStore {
         }
     }
 
-    /// Delete the model directory: files, `.part`s and manifest.
+    /// Delete the model directory: files, `.part`s and manifest (catalogue or imported).
     pub fn remove(&self, id: &str) -> Result<(), StoreError> {
-        self.entry(id)?;
+        self.find_model(id)?;
         self.refuse_while_moving()?;
         let dir = self.dir(id);
         match std::fs::remove_dir_all(&dir) {
@@ -923,6 +1050,377 @@ impl ModelStore {
             Err(e) => Err(e.into()),
         }
     }
+
+    fn http_client(&self) -> Result<reqwest::Client, StoreError> {
+        self.network
+            .apply(reqwest::Client::builder())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
+            .user_agent(concat!("voltip/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| StoreError::Download(e.to_string()))
+    }
+
+    /// Find an installed model with the same effective content (by `content_key`) or the same
+    /// source identity (the same file at the same revision/path).
+    fn find_existing(&self, content_key: Option<&str>, identities: &[String]) -> Option<Model> {
+        let root = self.root.get();
+        let mut models: Vec<Model> = self
+            .catalogue
+            .iter()
+            .filter_map(|e| {
+                let dir = root.join(e.id);
+                model_installed(&dir, &Model::from(e)).then(|| Model::from(e))
+            })
+            .collect();
+        models.extend(self.imported_models());
+        for model in models {
+            let dir = root.join(&model.id);
+            let record = Model::read_record(&dir).ok().flatten();
+            if let Some(wanted) = content_key {
+                let key = match &record {
+                    Some(record) => record.content_key.clone(),
+                    None => crate::source::catalogue_content_key(&model, &dir),
+                };
+                if key == wanted {
+                    return Some(model);
+                }
+            }
+            if !identities.is_empty() && record.as_ref().is_some_and(|record| record.origin.identities.iter().any(|id| identities.contains(id))) {
+                return Some(model);
+            }
+        }
+        None
+    }
+
+    /// Read a source's metadata and list the speech models it offers, marking any already
+    /// installed by content or source identity.
+    pub async fn preview_source(&self, source: &str, cancel: CancelToken) -> Result<voltip_core::models::ModelSourcePreview, String> {
+        if cancel.is_cancelled() {
+            return Err("Cancelled".into());
+        }
+        let client = self.http_client().map_err(|e| e.to_string())?;
+        let mut resolved = crate::source::resolve(&client, &self.hosts, source, None, &cancel).await?;
+        for candidate in &mut resolved.candidates {
+            if resolved.preview.kind == voltip_core::ModelSourceKind::LocalFile && !candidate.hashed {
+                let mut triples = Vec::new();
+                let mut all_local = true;
+                for file in &candidate.files {
+                    if file.dependency {
+                        continue;
+                    }
+                    match &file.origin {
+                        FileOrigin::Local(path) => {
+                            let path_for_hash = path.clone();
+                            let digest = tokio::task::spawn_blocking(move || sha256_file(&path_for_hash))
+                                .await
+                                .map_err(|e| e.to_string())?
+                                .map_err(|e| e.to_string())?;
+                            triples.push((file.name.clone(), digest, path.clone()));
+                        }
+                        FileOrigin::Http(_) => {
+                            all_local = false;
+                            break;
+                        }
+                    }
+                }
+                if all_local && !triples.is_empty() {
+                    let engine = candidate.engines[0];
+                    candidate.content_key = Some(crate::source::content_key(engine, &triples));
+                    candidate.hashed = true;
+                }
+            }
+            if let Some(existing) = self.find_existing(candidate.content_key.as_deref(), &candidate.identities) {
+                candidate.public.existing_id = Some(existing.id);
+            }
+        }
+        resolved.preview.candidates = resolved.candidates.iter().map(|c| c.public.clone()).collect();
+        Ok(resolved.preview)
+    }
+
+    /// Install one candidate of a previewed source through a staging directory: fetch/copy every
+    /// file, verify its size and sha256, compute the canonical content key (dedup), open the model
+    /// with the real engine, then publish it atomically into the library. The user's original file
+    /// is never modified.
+    pub async fn install_source(
+        &self,
+        request: voltip_core::ModelSourceInstall,
+        progress: ProgressSink,
+        cancel: CancelToken,
+    ) -> Result<ModelInstallState, StoreError> {
+        self.refuse_while_moving()?;
+        match self.busy.compare_exchange(IDLE, IMPORTING, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => {}
+            Err(MOVING) => return Err(StoreError::Busy("正在移动模型，请稍后再试")),
+            Err(_) => return Err(StoreError::Busy("正在下载模型，请等下载结束后再导入")),
+        }
+        let _claim = StoreClaim(self.busy.clone());
+        if cancel.is_cancelled() {
+            return Err(StoreError::Cancelled);
+        }
+        let start_root = self.root.get();
+        let client = self.http_client()?;
+        let resolved =
+            crate::source::resolve(&client, &self.hosts, &request.source, request.revision.as_deref(), &cancel).await.map_err(StoreError::Download)?;
+        let candidate: ResolvedCandidate = resolved
+            .candidates
+            .into_iter()
+            .find(|c| c.public.key == request.candidate)
+            .ok_or_else(|| StoreError::Download("所选模型已经不在这个来源中，请重新检查链接".into()))?;
+        let engine = match request.engine.as_deref() {
+            Some(wanted) => candidate
+                .engines
+                .iter()
+                .copied()
+                .find(|e| e.as_str() == wanted)
+                .ok_or_else(|| StoreError::Download(format!("这个来源不支持所选引擎：{wanted}")))?,
+            None => candidate.engines[0],
+        };
+        for file in &candidate.files {
+            if file.name.is_empty() || file.name == "." || file.name == ".." || file.name.contains(['/', '\\', '\0']) {
+                return Err(StoreError::Download(format!("文件名不安全：{}", file.name)));
+            }
+        }
+        let mut names: Vec<&str> = candidate.files.iter().map(|f| f.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        if names.len() != candidate.files.len() {
+            return Err(StoreError::Download("来源包含同名文件".into()));
+        }
+        std::fs::create_dir_all(&start_root)?;
+        let total: u64 = candidate.files.iter().map(|f| f.size).sum();
+        self.check_room(&start_root, total, &candidate.public.name)?;
+        let staging = create_staging_dir(&start_root)?;
+        let mut guard = StagingGuard(Some(staging.clone()));
+        let mut hashes: Vec<String> = Vec::with_capacity(candidate.files.len());
+        for file in &candidate.files {
+            if cancel.is_cancelled() {
+                return Err(StoreError::Cancelled);
+            }
+            let part = staging.join(format!("{}.part", file.name));
+            let final_path = staging.join(&file.name);
+            let digest = match &file.origin {
+                FileOrigin::Http(url) => {
+                    let mut received = 0u64;
+                    let body = Body { name: &file.name, size: Some(file.size), limit: file.size.max(1), also_needs: 0 };
+                    self.stream(&client, url, &part, body, &mut received, &progress, &cancel, None).await?;
+                    let path = part.clone();
+                    let digest = tokio::task::spawn_blocking(move || sha256_file(&path)).await.map_err(|e| StoreError::Io(e.to_string()))??;
+                    if let Some(expected) = &file.expected_sha256
+                        && &digest != expected
+                    {
+                        tracing::warn!(file = file.name, "downloaded file does not match the expected sha256");
+                        return Err(StoreError::Checksum { file: file.name.clone() });
+                    }
+                    let (from, to) = (part.clone(), final_path.clone());
+                    tokio::task::spawn_blocking(move || publish(&from, &to)).await.map_err(|e| StoreError::Io(e.to_string()))??;
+                    digest
+                }
+                FileOrigin::Local(src) => {
+                    let digest = copy_local_file(src, &part, &file.name, file.size, &progress, &cancel).await?;
+                    if let Some(expected) = &file.expected_sha256
+                        && &digest != expected
+                    {
+                        return Err(StoreError::Checksum { file: file.name.clone() });
+                    }
+                    let (from, to) = (part.clone(), final_path.clone());
+                    tokio::task::spawn_blocking(move || publish(&from, &to)).await.map_err(|e| StoreError::Io(e.to_string()))??;
+                    digest
+                }
+            };
+            hashes.push(digest);
+        }
+        progress(ModelInstallState::Verifying);
+        let triples: Vec<(String, String, PathBuf)> =
+            candidate.files.iter().zip(&hashes).map(|(f, sha)| (f.name.clone(), sha.clone(), staging.join(&f.name))).collect();
+        let content_engine = engine;
+        let content_key =
+            tokio::task::spawn_blocking(move || crate::source::content_key(content_engine, &triples)).await.map_err(|e| StoreError::Io(e.to_string()))?;
+        if let Some(existing) = self.find_existing(Some(&content_key), &candidate.identities) {
+            let dir = start_root.join(&existing.id);
+            let manifest = read_manifest(&dir);
+            tracing::info!(model = %existing.id, "the same model content is already installed");
+            return Ok(ModelInstallState::Installed {
+                path: dir.to_string_lossy().into_owned(),
+                installed_at: manifest.map_or_else(now_secs, |m| m.downloaded_at),
+            });
+        }
+        let tier: Tier = enum_from_wire(&candidate.public.tier)?;
+        let capabilities: Vec<Capability> = candidate.public.capabilities.iter().map(|c| enum_from_wire(c)).collect::<Result<_, StoreError>>()?;
+        let max_piece = match engine {
+            Engine::ZipformerStreaming | Engine::SileroVad => Duration::ZERO,
+            Engine::TinyAsr | Engine::TranscribeCpp | Engine::SenseVoice | Engine::Paraformer => Duration::from_secs(30),
+        };
+        let id = crate::source::suggest_id(&candidate.public.name, |taken| self.catalogue.iter().any(|e| e.id == taken) || start_root.join(taken).exists());
+        let model = Model {
+            id: id.clone(),
+            name: candidate.public.name.clone(),
+            engine,
+            tier,
+            capabilities,
+            languages: candidate.public.languages.clone(),
+            description: candidate.public.description.clone(),
+            recommended: false,
+            repo: resolved.preview.label.clone(),
+            max_piece,
+            terms: candidate.terms,
+            markup: candidate.markup,
+            files: crate::source::model_file_info(&candidate.files, &hashes),
+            imported: true,
+        };
+        let validator = self.validator.clone();
+        let to_validate = model.clone();
+        let validate_dir = staging.clone();
+        let languages = tokio::task::spawn_blocking(move || validator.validate(&to_validate, &validate_dir))
+            .await
+            .map_err(|e| StoreError::Io(e.to_string()))?
+            .map_err(StoreError::Validation)?;
+        let mut model = model;
+        if let Some(languages) = languages
+            && !languages.is_empty()
+        {
+            model.languages = languages;
+        }
+        let installed_at = now_secs();
+        let manifest = Manifest {
+            id: id.clone(),
+            version: CATALOGUE_VERSION,
+            downloaded_at: installed_at,
+            files: model.files.iter().map(|f| (f.name.clone(), f.sha256.clone())).collect(),
+        };
+        let record = ImportRecord {
+            version: IMPORT_VERSION,
+            id: id.clone(),
+            name: model.name.clone(),
+            engine: model.engine,
+            tier: model.tier,
+            capabilities: model.capabilities.clone(),
+            languages: model.languages.clone(),
+            description: model.description.clone(),
+            repo: model.repo.clone(),
+            files: model.files.clone(),
+            content_key,
+            origin: ImportOrigin {
+                source: crate::source::safe_source(&request.source),
+                revision: resolved.preview.revision.clone(),
+                identities: candidate.identities.clone(),
+            },
+            imported_at: installed_at,
+            markup: model.markup,
+            terms: model.terms,
+        };
+        write_manifest(&staging, &manifest).await?;
+        let record_bytes = serde_json::to_vec_pretty(&record).map_err(|e| StoreError::Io(e.to_string()))?;
+        let record_tmp = staging.join(format!("{IMPORT_METADATA_FILE}.tmp"));
+        tokio::fs::write(&record_tmp, record_bytes).await?;
+        let record_target = staging.join(IMPORT_METADATA_FILE);
+        tokio::task::spawn_blocking(move || publish(&record_tmp, &record_target)).await.map_err(|e| StoreError::Io(e.to_string()))??;
+        self.refuse_while_moving()?;
+        if self.root.get() != start_root {
+            return Err(StoreError::Cancelled);
+        }
+        let final_dir = start_root.join(&id);
+        if final_dir.exists() {
+            return Err(StoreError::Io(format!("{} 已经存在", final_dir.display())));
+        }
+        std::fs::rename(&staging, &final_dir)?;
+        sync_dir(Some(&start_root));
+        guard.disarm();
+        tracing::info!(model = %id, dir = %final_dir.display(), "imported model installed");
+        Ok(ModelInstallState::Installed { path: final_dir.to_string_lossy().into_owned(), installed_at })
+    }
+}
+
+fn enum_from_wire<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, StoreError> {
+    serde_json::from_value(serde_json::Value::String(value.to_owned())).map_err(|e| StoreError::Download(format!("unknown value {value}: {e}")))
+}
+
+fn create_staging_dir(root: &Path) -> Result<PathBuf, StoreError> {
+    let base = root.join(".voltip-imports");
+    std::fs::create_dir_all(&base)?;
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    for attempt in 0..100u32 {
+        let candidate = base.join(format!("{}-{nanos}-{attempt}", std::process::id()));
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(StoreError::Io("could not create a staging folder".into()))
+}
+
+/// Returns the store's background slot to idle when the install task leaves (success or error).
+struct StoreClaim(Arc<AtomicU8>);
+
+impl Drop for StoreClaim {
+    fn drop(&mut self) {
+        self.0.store(IDLE, Ordering::SeqCst);
+    }
+}
+
+struct StagingGuard(Option<PathBuf>);
+
+impl StagingGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for StagingGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+async fn copy_local_file(src: &Path, part: &Path, name: &str, size: u64, progress: &ProgressSink, cancel: &CancelToken) -> Result<String, StoreError> {
+    let src = src.to_path_buf();
+    let part = part.to_path_buf();
+    let name = name.to_owned();
+    let progress = progress.clone();
+    let cancel = cancel.clone();
+    tokio::task::spawn_blocking(move || -> Result<String, StoreError> {
+        let meta = std::fs::metadata(&src)?;
+        if !meta.is_file() {
+            return Err(StoreError::Download(format!("源文件不是普通文件：{}", src.display())));
+        }
+        if meta.len() != size {
+            return Err(StoreError::Download(format!("源文件在预览后发生了变化：{name}")));
+        }
+        let mut input = std::fs::File::open(&src)?;
+        let mut out = std::fs::File::create(&part)?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 65536];
+        let mut received = 0u64;
+        progress(ModelInstallState::Downloading { received: 0, total: size, file: name.clone() });
+        loop {
+            if cancel.is_cancelled() {
+                out.flush()?;
+                return Err(StoreError::Cancelled);
+            }
+            let n = input.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n])?;
+            hasher.update(&buf[..n]);
+            received += n as u64;
+            if received > size {
+                return Err(StoreError::Download(format!("源文件比预览时更大：{name}")));
+            }
+            progress(ModelInstallState::Downloading { received, total: size, file: name.clone() });
+        }
+        out.flush()?;
+        out.sync_all()?;
+        if received != size {
+            return Err(StoreError::Download(format!("源文件比预览时更短：{name}")));
+        }
+        Ok(hex_lower(&hasher.finalize()))
+    })
+    .await
+    .map_err(|e| StoreError::Io(e.to_string()))?
 }
 
 #[async_trait]
@@ -947,6 +1445,19 @@ impl ModelManager for ModelStore {
         })
     }
 
+    async fn preview_source(&self, source: &str, cancel: CancelToken) -> Result<voltip_core::models::ModelSourcePreview, String> {
+        Self::preview_source(self, source, cancel).await
+    }
+
+    async fn install_source(
+        &self,
+        request: voltip_core::ModelSourceInstall,
+        progress: ProgressSink,
+        cancel: CancelToken,
+    ) -> Result<ModelInstallState, ModelDownloadError> {
+        Self::install_source(self, request, progress, cancel).await.map_err(ModelDownloadError::from)
+    }
+
     fn root(&self) -> PathBuf {
         Self::root(self)
     }
@@ -966,8 +1477,15 @@ impl ModelManager for ModelStore {
 /// `Installed` when the manifest is there, names this entry and version, and every file is on
 /// disk with the catalogue's size and the manifest's (verified) hash; `NotInstalled` otherwise.
 pub fn installed_state(dir: &Path, entry: &ModelEntry) -> ModelInstallState {
+    installed_model_state(dir, &Model::from(entry))
+}
+
+/// Install state of an owned model description (catalogue or imported).
+pub fn installed_model_state(dir: &Path, model: &Model) -> ModelInstallState {
     match read_manifest(dir) {
-        Some(m) if is_complete(dir, entry, &m) => ModelInstallState::Installed { path: dir.to_string_lossy().into_owned(), installed_at: m.downloaded_at },
+        Some(m) if is_model_complete(dir, model, &m) => {
+            ModelInstallState::Installed { path: dir.to_string_lossy().into_owned(), installed_at: m.downloaded_at }
+        }
         _ => ModelInstallState::NotInstalled,
     }
 }
@@ -977,13 +1495,38 @@ pub fn is_installed(dir: &Path, entry: &ModelEntry) -> bool {
     installed_state(dir, entry).is_installed()
 }
 
-fn is_complete(dir: &Path, entry: &ModelEntry, manifest: &Manifest) -> bool {
-    manifest.id == entry.id
+/// Whether `dir` holds a verified copy of an owned model.
+pub fn model_installed(dir: &Path, model: &Model) -> bool {
+    installed_model_state(dir, model).is_installed()
+}
+
+fn is_model_complete(dir: &Path, model: &Model, manifest: &Manifest) -> bool {
+    manifest.id == model.id
         && manifest.version == CATALOGUE_VERSION
-        && entry
+        && model
             .files()
             .iter()
-            .all(|f| manifest.files.get(f.name).is_some_and(|sha| sha == f.sha256) && std::fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size))
+            .all(|f| manifest.files.get(&f.name).is_some_and(|sha| sha == &f.sha256) && std::fs::metadata(dir.join(&f.name)).is_ok_and(|m| m.len() == f.size))
+}
+
+/// Find a model by id in `catalogue` or among imported models under `root`. Shared by the store,
+/// the transcriber, the streaming preview and the CLI so all of them see one library.
+pub fn find_model(root: &Path, catalogue: &[ModelEntry], id: &str) -> Result<Model, StoreError> {
+    if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\', '\0']) {
+        return Err(StoreError::UnknownModel(id.to_owned()));
+    }
+    if let Some(entry) = catalogue.iter().find(|e| e.id == id) {
+        return Ok(Model::from(entry));
+    }
+    let dir = root.join(id);
+    match Model::read_imported(&dir) {
+        Ok(Some(model)) if model.id == id => Ok(model),
+        Ok(_) => Err(StoreError::UnknownModel(id.to_owned())),
+        Err(e) => {
+            tracing::warn!(model = id, error = %e, "imported model metadata is unreadable");
+            Err(StoreError::UnknownModel(id.to_owned()))
+        }
+    }
 }
 
 /// The manifest, or `None` when absent or unreadable (either way: not installed).

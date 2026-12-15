@@ -320,6 +320,10 @@ impl StreamingTranscriber for MeteredStreaming {
     fn warm(&self) {
         self.inner.warm();
     }
+
+    fn select_model(&self, id: &str) {
+        self.inner.select_model(id);
+    }
 }
 
 /// One session of a [`MeteredStreaming`]: a take of the audio it was fed once its flush is

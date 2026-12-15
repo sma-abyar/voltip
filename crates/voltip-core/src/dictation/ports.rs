@@ -678,6 +678,11 @@ pub trait StreamingTranscriber: Send + Sync {
     /// Called when live preview becomes ready and on every hotkey press; must return at once and
     /// only log when the load fails.
     fn warm(&self);
+
+    /// Select the library model this preview uses (docs/dictation.md §11.10). The core resolves
+    /// `EngineSettings.local_preview_model` and calls this on every configuration change; a
+    /// streaming source that is not the local library (a realtime provider) ignores it.
+    fn select_model(&self, _id: &str) {}
 }
 
 /// One recording's streaming session, driven from the decode thread: [`StreamingSession::feed`]

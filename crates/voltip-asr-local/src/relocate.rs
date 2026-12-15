@@ -21,8 +21,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use voltip_core::CancelToken;
 
-use crate::catalogue::ModelEntry;
-use crate::store::{DISK_HEADROOM, IDLE, MOVING, ModelStore, StoreError, is_installed, sync_dir};
+use crate::model::Model;
+use crate::store::{DISK_HEADROOM, IDLE, IMPORTING, MOVING, ModelStore, StoreError, model_installed, sync_dir};
 
 /// Suffix of a model folder while it is being copied into the new place.
 pub const STAGING_SUFFIX: &str = ".moving";
@@ -37,7 +37,8 @@ pub type Commit<'a> = &'a dyn Fn(&Path, &[PathBuf]) -> Result<(), String>;
 
 /// One model folder to move.
 struct Item {
-    entry: &'static ModelEntry,
+    id: String,
+    model: Model,
     src: PathBuf,
     dst: PathBuf,
     staging: PathBuf,
@@ -82,10 +83,11 @@ impl ModelStore {
         if from_real.as_deref() == Some(to_real.as_path()) {
             return self.stay(to, commit);
         }
+        let all_ids: Vec<String> = self.all_model_ids();
         if let Some(from_real) = &from_real {
             // `to` inside a model's folder, or the library inside the folder a model would take.
-            let inside = self.catalogue.iter().any(|e| to_real.starts_with(from_real.join(e.id)));
-            let around = self.catalogue.iter().any(|e| from_real.starts_with(to_real.join(e.id)));
+            let inside = all_ids.iter().any(|id| to_real.starts_with(from_real.join(id)));
+            let around = all_ids.iter().any(|id| from_real.starts_with(to_real.join(id)));
             if inside || around {
                 return Err(StoreError::Move("不能把模型移到模型自己的文件夹里，请选择别的文件夹".into()));
             }
@@ -139,8 +141,49 @@ impl ModelStore {
         match self.busy.compare_exchange(IDLE, MOVING, Ordering::SeqCst, Ordering::SeqCst) {
             Ok(_) => Ok(MoveClaim(&self.busy)),
             Err(MOVING) => Err(StoreError::Busy("正在移动模型，请稍后再试")),
+            Err(IMPORTING) => Err(StoreError::Busy("正在安装模型，请等安装结束后再移动")),
             Err(_) => Err(StoreError::Busy("正在下载模型，请等下载结束后再移动")),
         }
+    }
+
+    /// Every catalogue and imported model id of the library on disk.
+    fn all_model_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.catalogue.iter().map(|e| e.id.to_owned()).collect();
+        let root = self.root();
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if let Some(id) = entry.file_name().to_str().map(str::to_owned)
+                    && !id.starts_with('.')
+                    && !ids.contains(&id)
+                    && Model::read_imported(&path).ok().flatten().is_some()
+                {
+                    ids.push(id);
+                }
+            }
+        }
+        ids.sort();
+        ids
+    }
+
+    /// Every model of the library with its folder: catalogue entries (existing dirs handled by
+    /// `plan`) plus imported models found on disk.
+    fn library_models(&self, from: &Path) -> Vec<(String, Model)> {
+        let mut models: Vec<(String, Model)> = self.catalogue.iter().map(|e| (e.id.to_owned(), Model::from(e))).collect();
+        if let Ok(entries) = std::fs::read_dir(from) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(id) = entry.file_name().to_str().map(str::to_owned) else { continue };
+                if id.starts_with('.') || models.iter().any(|(existing, _)| existing == &id) {
+                    continue;
+                }
+                if let Ok(Some(model)) = Model::read_imported(&path) {
+                    models.push((id, model));
+                }
+            }
+        }
+        models.sort_by(|a, b| a.0.cmp(&b.0));
+        models
     }
 
     /// The folders to move, and the old folders to delete once the move is done (empty ones, and
@@ -149,8 +192,8 @@ impl ModelStore {
     /// interrupted move left there.
     fn plan(&self, from: &Path, to: &Path) -> Result<(Vec<Item>, Vec<PathBuf>), StoreError> {
         let (mut items, mut doomed, mut clear) = (Vec::new(), Vec::new(), Vec::new());
-        for entry in self.catalogue {
-            let src = from.join(entry.id);
+        for (id, model) in self.library_models(from) {
+            let src = from.join(&id);
             if !std::fs::metadata(&src).is_ok_and(|m| m.is_dir()) {
                 continue;
             }
@@ -158,13 +201,13 @@ impl ModelStore {
                 doomed.push(src);
                 continue;
             }
-            let dst = to.join(entry.id);
-            let staging = to.join(format!("{}{STAGING_SUFFIX}", entry.id));
+            let dst = to.join(&id);
+            let staging = to.join(format!("{id}{STAGING_SUFFIX}"));
             if std::fs::symlink_metadata(&staging).is_ok() {
                 clear.push(staging.clone());
             }
             match std::fs::metadata(&dst) {
-                Ok(meta) if meta.is_dir() && is_installed(&dst, entry) => {
+                Ok(meta) if meta.is_dir() && model_installed(&dst, &model) => {
                     // The new place has this model already: keep that copy.
                     doomed.push(src);
                     continue;
@@ -177,7 +220,7 @@ impl ModelStore {
                 Err(e) => return Err(e.into()),
             }
             let bytes = tree_size(&src)?;
-            items.push(Item { entry, src, dst, staging, bytes });
+            items.push(Item { id, model, src, dst, staging, bytes });
         }
         for dir in clear {
             std::fs::remove_dir_all(&dir).map_err(|e| StoreError::Move(format!("无法删除 {}：{e}", dir.display())))?;
@@ -229,7 +272,7 @@ impl ModelStore {
                     }
                     Err(e) => {
                         // A file in it may be in use (Windows); a copy reads it all the same.
-                        tracing::info!(model = item.entry.id, error = %e, "a model folder did not rename; copying it instead");
+                        tracing::info!(model = %item.id, error = %e, "a model folder did not rename; copying it instead");
                         self.check_move_space(to, item.bytes)?;
                         *total += item.bytes;
                         progress(*moved, *total);
@@ -350,7 +393,7 @@ fn copy_file(from: &Path, to: &Path, moved: &mut u64, total: u64, progress: &dyn
 /// The copy holds as many bytes as the original, and a complete model is still complete.
 fn check_copy(item: &Item) -> Result<(), StoreError> {
     let copied = tree_size(&item.staging)?;
-    if copied != item.bytes || (is_installed(&item.src, item.entry) && !is_installed(&item.staging, item.entry)) {
+    if copied != item.bytes || (model_installed(&item.src, &item.model) && !model_installed(&item.staging, &item.model)) {
         return Err(StoreError::Move(format!("复制 {} 后检查未通过", item.src.display())));
     }
     Ok(())

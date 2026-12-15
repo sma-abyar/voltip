@@ -441,6 +441,10 @@ impl StreamingTranscriber for LinkStream {
     fn warm(&self) {
         self.inner.warm();
     }
+
+    fn select_model(&self, id: &str) {
+        self.inner.select_model(id);
+    }
 }
 
 struct LinkSession {

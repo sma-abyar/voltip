@@ -8,8 +8,8 @@ use voltip_pairing::{PairingState, Snapshot};
 use crate::phone::{PhoneTakeView, SentText};
 use crate::presets::{CustomPreset, PresetTryOutcome};
 use crate::{
-    CoreEvent, DeviceView, DictationStatus, DictionaryEntry, EngineStatus, HistoryEntry, ModelState, ProbeReport, ProviderId, RefineFailure, RelayStatus,
-    ReplacementRule, Scene, Settings,
+    CoreEvent, DeviceView, DictationStatus, DictionaryEntry, EngineStatus, HistoryEntry, ModelAddView, ModelState, ProbeReport, ProviderId, RefineFailure,
+    RelayStatus, ReplacementRule, Scene, Settings,
 };
 
 /// Event name used on the Tauri event bus.
@@ -81,6 +81,8 @@ pub enum UiEvent {
     },
     /// Where the model library is and a move of it (docs/dictation.md §10.9), full replacement.
     ModelsLocation(crate::models_location::ModelsLocationView),
+    /// The add-model flow (source preview, install progress and result), full replacement.
+    ModelAdd(ModelAddView),
     /// Personal dictionary, full replacement (docs/dictation.md §16).
     Dictionary {
         /// Entries in order.
@@ -598,6 +600,9 @@ pub struct UiState {
     /// Where that library is (docs/dictation.md §10.9); `available` is false without one.
     #[serde(default)]
     pub models_location: crate::models_location::ModelsLocationView,
+    /// The add-model flow (transient; left off the wire while idle).
+    #[serde(default, skip_serializing_if = "ModelAddView::is_idle")]
+    pub model_add: ModelAddView,
     /// Personal dictionary (docs/dictation.md §16).
     #[serde(default)]
     pub dictionary: Vec<DictionaryEntry>,
@@ -701,6 +706,7 @@ impl Default for UiState {
             update: UpdateStatus::default(),
             models: Vec::new(),
             models_location: crate::models_location::ModelsLocationView::default(),
+            model_add: ModelAddView::default(),
             dictionary: Vec::new(),
             rules: Vec::new(),
             vocabulary_ignored: Vec::new(),
@@ -802,6 +808,10 @@ impl UiState {
             CoreEvent::ModelsLocation(view) => {
                 self.models_location = view.clone();
                 UiEvent::ModelsLocation(view)
+            }
+            CoreEvent::ModelAdd(view) => {
+                self.model_add = view.clone();
+                UiEvent::ModelAdd(view)
             }
             CoreEvent::Dictionary(entries) => {
                 self.dictionary = entries.clone();

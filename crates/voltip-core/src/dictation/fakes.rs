@@ -1626,6 +1626,8 @@ pub struct FakeStreaming {
     finish_note: Option<String>,
     /// The language hint of every [`StreamingTranscriber::open`], in order.
     languages: Mutex<Vec<Option<String>>>,
+    /// Every preview model id passed to [`StreamingTranscriber::select_model`], in order.
+    selected_models: Mutex<Vec<String>>,
 }
 
 /// The words the default [`FakeStreaming::script`] session emits, one per 100 ms chunk.
@@ -1653,6 +1655,7 @@ impl FakeStreaming {
             finish_fails: false,
             finish_note: None,
             languages: Mutex::new(Vec::new()),
+            selected_models: Mutex::new(Vec::new()),
         }
     }
 
@@ -1719,6 +1722,11 @@ impl FakeStreaming {
         self.warms.load(Ordering::SeqCst)
     }
 
+    /// Preview model ids passed to `select_model`, in order.
+    pub fn selected_models(&self) -> Vec<String> {
+        self.selected_models.lock().clone()
+    }
+
     /// `finish` calls so far (across sessions).
     pub fn finishes(&self) -> usize {
         self.finishes.load(Ordering::SeqCst)
@@ -1765,6 +1773,10 @@ impl StreamingTranscriber for FakeStreaming {
 
     fn warm(&self) {
         self.warms.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn select_model(&self, id: &str) {
+        self.selected_models.lock().push(id.to_owned());
     }
 }
 
@@ -2293,6 +2305,12 @@ pub struct FakeModels {
     /// How a move goes.
     relocation: Mutex<FakeRelocation>,
     relocations: AtomicUsize,
+    /// The answer to the next `preview_source`; `None` uses a one-model preview.
+    source_preview: Mutex<Option<Result<crate::models::ModelSourcePreview, String>>>,
+    /// The answer to the next `install_source`; `None` installs an imported model card.
+    source_install: Mutex<Option<Result<crate::models::ModelInstallState, crate::models::ModelDownloadError>>>,
+    previews: AtomicUsize,
+    source_installs: AtomicUsize,
 }
 
 /// How [`FakeModels`] moves its library.
@@ -2329,7 +2347,33 @@ impl FakeModels {
             root: Mutex::new(std::path::PathBuf::from("/fake/models")),
             relocation: Mutex::new(FakeRelocation::default()),
             relocations: AtomicUsize::new(0),
+            source_preview: Mutex::new(None),
+            source_install: Mutex::new(None),
+            previews: AtomicUsize::new(0),
+            source_installs: AtomicUsize::new(0),
         }
+    }
+
+    /// The answer to `preview_source` for the next preview.
+    pub fn with_source_preview(self, result: Result<crate::models::ModelSourcePreview, String>) -> Self {
+        *self.source_preview.lock() = Some(result);
+        self
+    }
+
+    /// The answer to `install_source` for the next install.
+    pub fn with_source_install(self, result: Result<crate::models::ModelInstallState, crate::models::ModelDownloadError>) -> Self {
+        *self.source_install.lock() = Some(result);
+        self
+    }
+
+    /// `preview_source` calls so far.
+    pub fn previews(&self) -> usize {
+        self.previews.load(Ordering::SeqCst)
+    }
+
+    /// `install_source` calls so far.
+    pub fn source_installs(&self) -> usize {
+        self.source_installs.load(Ordering::SeqCst)
     }
 
     /// Moves of the library go as `relocation` says.
@@ -2418,6 +2462,12 @@ impl FakeModels {
             active: false,
             state: ModelInstallState::NotInstalled,
         });
+        self
+    }
+
+    /// Add an extra model row (for example an imported preview model) before the core starts.
+    pub fn with_model(self, model: crate::models::ModelState) -> Self {
+        self.entries.lock().push(model);
         self
     }
 
@@ -2585,6 +2635,109 @@ impl crate::models::ModelManager for FakeModels {
         let Some(m) = entries.iter_mut().find(|m| m.id == id) else { return Err(format!("unknown model {id}")) };
         m.state = crate::models::ModelInstallState::NotInstalled;
         Ok(())
+    }
+
+    async fn preview_source(&self, source: &str, cancel: crate::models::CancelToken) -> Result<crate::models::ModelSourcePreview, String> {
+        use crate::models::{ModelSourceKind, ModelSourcePreview, PreviewDependency, PreviewFile, SourceCandidate};
+        self.previews.fetch_add(1, Ordering::SeqCst);
+        if cancel.is_cancelled() {
+            return Err("Cancelled".into());
+        }
+        if let Some(configured) = self.source_preview.lock().take() {
+            return configured;
+        }
+        Ok(ModelSourcePreview {
+            source: source.to_owned(),
+            kind: ModelSourceKind::LocalFile,
+            revision: None,
+            label: source.to_owned(),
+            candidates: vec![SourceCandidate {
+                key: "model.tzf.gz".into(),
+                name: "Imported tiny".into(),
+                engine: "tiny_asr".into(),
+                engine_options: Vec::new(),
+                tier: "light".into(),
+                capabilities: vec![crate::models::CAPABILITY_OFFLINE.into(), crate::models::CAPABILITY_STREAMING.into()],
+                languages: Vec::new(),
+                description: "imported".into(),
+                files: vec![PreviewFile { name: "model.tzf.gz".into(), size_bytes: 2048, source: "model.tzf.gz".into() }],
+                dependencies: vec![PreviewDependency {
+                    name: "silero_vad.onnx.gz".into(),
+                    size_bytes: 1024,
+                    source: "official TinyASR Silero VAD".into(),
+                    note: "Silero VAD v5/v6 needed by TinyASR".into(),
+                }],
+                total_bytes: 3072,
+                existing_id: None,
+                terms: None,
+            }],
+        })
+    }
+
+    async fn install_source(
+        &self,
+        request: crate::models::ModelSourceInstall,
+        progress: crate::models::ProgressSink,
+        cancel: crate::models::CancelToken,
+    ) -> Result<crate::models::ModelInstallState, crate::models::ModelDownloadError> {
+        use crate::models::{CAPABILITY_OFFLINE, CAPABILITY_STREAMING, ModelInstallState, ModelState};
+        self.source_installs.fetch_add(1, Ordering::SeqCst);
+        if cancel.is_cancelled() {
+            return Err("cancelled".to_owned().into());
+        }
+        progress(ModelInstallState::Downloading { received: 1, total: 2, file: "model.tzf.gz".into() });
+        progress(ModelInstallState::Verifying);
+        if let Some(configured) = self.source_install.lock().take() {
+            let state = configured?;
+            if let ModelInstallState::Installed { path, .. } = &state {
+                let id = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("imported").to_owned();
+                let mut entries = self.entries.lock();
+                if !entries.iter().any(|m| m.id == id) {
+                    entries.push(ModelState {
+                        id: id.clone(),
+                        name: "Imported".into(),
+                        engine: "tiny_asr".into(),
+                        tier: "light".into(),
+                        capabilities: vec![CAPABILITY_OFFLINE.into(), CAPABILITY_STREAMING.into()],
+                        languages: vec!["fa".into()],
+                        size_bytes: 3072,
+                        description: "imported".into(),
+                        recommended: false,
+                        repo: request.source,
+                        dir: path.clone(),
+                        files: Vec::new(),
+                        package: None,
+                        terms: None,
+                        active: false,
+                        state: state.clone(),
+                    });
+                }
+            }
+            return Ok(state);
+        }
+        let installed = ModelInstallState::Installed { path: "/fake/models/imported-tiny".into(), installed_at: 1_758_700_000 };
+        let mut entries = self.entries.lock();
+        if !entries.iter().any(|m| m.id == "imported-tiny") {
+            entries.push(ModelState {
+                id: "imported-tiny".into(),
+                name: "Imported tiny".into(),
+                engine: "tiny_asr".into(),
+                tier: "light".into(),
+                capabilities: vec![CAPABILITY_OFFLINE.into(), CAPABILITY_STREAMING.into()],
+                languages: vec!["fa".into()],
+                size_bytes: 3072,
+                description: "imported".into(),
+                recommended: false,
+                repo: request.source,
+                dir: "/fake/models/imported-tiny".into(),
+                files: Vec::new(),
+                package: None,
+                terms: None,
+                active: false,
+                state: installed.clone(),
+            });
+        }
+        Ok(installed)
     }
 
     fn root(&self) -> std::path::PathBuf {

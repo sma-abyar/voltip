@@ -29,7 +29,7 @@ These options print their result and exit. They open no window, tray icon, short
 | Option | Output |
 | --- | --- |
 | `--list-devices` | The input devices, one per line: identifier, tab, name; the default one first |
-| `--list-models` | The local models and whether each is installed |
+| `--list-models` | The local models, including models you added, and whether each is installed |
 | `--list-compute` | The processor threads, and each graphics card this build can use |
 | `--download-model <id>` | Downloads a model, resuming an earlier attempt, and checks its hash. Progress goes to standard error. `medasr` downloads only after you agreed to its terms in the app (Speech models › This computer, see [Medical dictation](/recognition/local#medical-dictation)) |
 | `--transcribe-file <file>` | Recognises an audio or video file with a local model and prints the text |
@@ -38,7 +38,7 @@ These options print their result and exit. They open no window, tray icon, short
 
 | Option | Effect |
 | --- | --- |
-| `--model <id>` | The model to use. Default: the one selected in the app, or Qwen3-ASR 0.6B |
+| `--model <id>` | The model to use, including a model you added. Default: the one selected in the app, or Qwen3-ASR 0.6B |
 | `--json` | Prints `{ "text", "model", "latency_ms", "backend" }` instead of the text alone |
 | `--srt <file.srt>` | Also writes the subtitles (SRT) to this file |
 | `--device auto\|cpu\|gpu` | Where the model runs. Default: the app's setting |

@@ -106,6 +106,9 @@ import {
   type LiveText,
   isStreamingOutputMode,
   type ModelInstallState,
+  type ModelAddView,
+  type ModelSourcePreview,
+  type ModelTerms,
   type PackageProblem,
   type ModelState,
   type ModelsLocationView,
@@ -1261,6 +1264,35 @@ export function mockSameChord(a: string, b: string): boolean {
   return canonicalChord(a) === canonicalChord(b);
 }
 
+function mockSourceCandidate(
+  name: string,
+  key: string,
+  extra: Partial<ModelSourcePreview["candidates"][number]> = {},
+): ModelSourcePreview["candidates"][number] {
+  return {
+    key,
+    name,
+    engine: "tiny_asr",
+    engine_options: [],
+    tier: "light",
+    capabilities: ["offline", "streaming"],
+    languages: ["fa", "en"],
+    description:
+      "TinyASR offline speech model; language codes are read from the model after install",
+    files: [{ name: `${key}.tzf.gz`, size_bytes: 30_111_631, source: `${key}.tzf.gz` }],
+    dependencies: [
+      {
+        name: "silero_vad.onnx.gz",
+        size_bytes: 1_936_861,
+        source: "official TinyASR Silero VAD",
+        note: "Silero VAD v5/v6 needed by TinyASR",
+      },
+    ],
+    total_bytes: 32_048_492,
+    ...extra,
+  };
+}
+
 export class MockBackend implements Backend {
   private state: UiState;
   private readonly listeners = new Set<EventListener>();
@@ -1592,6 +1624,7 @@ export class MockBackend implements Backend {
               last: null,
               ...options.modelsLocation,
             },
+      model_add: { source: "", status: { kind: "idle" as const } },
       // The phone makes no automatic backups (docs/dictation.md §4.6.1).
       auto_backup:
         this.role === "phone"
@@ -3104,11 +3137,33 @@ export class MockBackend implements Backend {
     },
     settings_set_engines: (args) => {
       const { engines } = required(args);
-      // Mirrors `SetEngines`: an unknown local model id is refused, nothing changes.
-      if (engines.local_model != null && !this.catalogueRow(engines.local_model)) {
+      // Mirrors `SetEngines`: an unknown local model id is refused, nothing changes. Imported
+      // models are part of the library too.
+      if (
+        engines.local_model != null &&
+        !this.catalogueRow(engines.local_model) &&
+        !this.state.models.some((m) => m.id === engines.local_model)
+      ) {
         this.emit({
           type: "error",
           message: `engines: 未知的本地模型 ${engines.local_model}`,
+        });
+        return;
+      }
+      const previewId = engines.local_preview_model?.trim();
+      if (
+        previewId !== undefined &&
+        previewId !== "" &&
+        !this.state.models.some(
+          (m) =>
+            m.id === previewId &&
+            m.capabilities.includes("streaming") &&
+            !m.capabilities.includes("offline"),
+        )
+      ) {
+        this.emit({
+          type: "error",
+          message: `local_preview_model: 不是可用的实时预览模型：${previewId}`,
         });
         return;
       }
@@ -3161,6 +3216,16 @@ export class MockBackend implements Backend {
     },
     model_import: (args) => {
       this.importModel(required(args).id);
+    },
+    model_source_preview: (args) => {
+      this.previewModelSource(required(args).source);
+    },
+    model_source_install: (args) => {
+      const { candidate, engine, acceptTerms } = required(args);
+      this.installModelSource(candidate, engine, acceptTerms === true);
+    },
+    model_source_cancel: () => {
+      this.cancelModelSource();
     },
     model_terms_accept: (args) => {
       this.acceptModelTerms(required(args).id);
@@ -4753,6 +4818,217 @@ export class MockBackend implements Backend {
     });
   }
 
+  /** `model_source_preview` / `model_source_install` / `model_source_cancel` (in-memory). */
+  private emitModelAdd(add: ModelAddView) {
+    this.emit({ type: "model_add", ...add });
+  }
+
+  private importModelId(candidate: string): string {
+    return (
+      candidate
+        .toLowerCase()
+        .replace(/\.[a-z0-9.]+$/i, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "imported-model"
+    );
+  }
+
+  private previewModelSource(source: string) {
+    const trimmed = source.trim();
+    if (trimmed.length === 0) {
+      this.emitModelAdd({
+        source: "",
+        status: {
+          kind: "failed",
+          message: "models: Enter a model link or a local file/folder path",
+        },
+      });
+      return;
+    }
+    this.emitModelAdd({ source: trimmed, status: { kind: "previewing" } });
+    if (/fail|invalid/i.test(trimmed)) {
+      this.emitModelAdd({
+        source: trimmed,
+        status: { kind: "failed", message: "No compatible speech model was found at this source" },
+      });
+      return;
+    }
+    const many = /folder|\/tree\/|many/i.test(trimmed);
+    const medasr = /medasr/i.test(trimmed);
+    const onnx = /onnx/i.test(trimmed);
+    const zipformer = /zipformer/i.test(trimmed);
+    const candidates = zipformer
+      ? [
+          {
+            ...mockSourceCandidate("Zipformer import", "encoder.int8.onnx", {
+              engine: "zipformer_streaming" as const,
+              tier: "streaming" as const,
+              capabilities: [
+                "streaming",
+              ] as ModelSourcePreview["candidates"][number]["capabilities"],
+              description: "Streaming Zipformer preview model",
+              dependencies: [],
+              files: [
+                { name: "encoder.int8.onnx", size_bytes: 155_278_641, source: "encoder.int8.onnx" },
+                { name: "decoder.onnx", size_bytes: 11_309_084, source: "decoder.onnx" },
+                { name: "joiner.int8.onnx", size_bytes: 2_581_422, source: "joiner.int8.onnx" },
+                { name: "tokens.txt", size_bytes: 58_806, source: "tokens.txt" },
+              ],
+              total_bytes: 169_227_953,
+            }),
+          },
+        ]
+      : medasr
+        ? [
+            mockSourceCandidate("MedASR import", "medasr-Q8_0.gguf", {
+              name: "MedASR import",
+              key: "medasr-Q8_0.gguf",
+              engine: "transcribe_cpp",
+              tier: "medical",
+              capabilities: ["offline", "whole_take_only"],
+              languages: ["en"],
+              description: "Google MedASR: English medical dictation; under Google HAI-DEF terms",
+              files: [
+                { name: "medasr-Q8_0.gguf", size_bytes: 127_712_448, source: "medasr-Q8_0.gguf" },
+              ],
+              dependencies: [],
+              total_bytes: 127_712_448,
+              terms: { kind: "hai_def" as const, accepted: false },
+            }),
+          ]
+        : onnx
+          ? [
+              mockSourceCandidate("SenseVoice / Paraformer import", "model.int8.onnx", {
+                engine: "sense_voice",
+                engine_options: ["sense_voice", "paraformer"],
+                capabilities: ["offline"],
+                files: [
+                  { name: "model.int8.onnx", size_bytes: 239_233_841, source: "model.int8.onnx" },
+                  { name: "tokens.txt", size_bytes: 315_894, source: "tokens.txt" },
+                ],
+                dependencies: [],
+                total_bytes: 239_549_735,
+              }),
+            ]
+          : many
+            ? [
+                mockSourceCandidate("TinyASR fa", "fa.tzf.gz", {
+                  files: [{ name: "fa.tzf.gz", size_bytes: 35_815_700, source: "fa.tzf.gz" }],
+                  total_bytes: 35_815_700 + 1_936_861,
+                }),
+                mockSourceCandidate("TinyASR en-fa", "en-fa.tzf.gz"),
+              ]
+            : [mockSourceCandidate("TinyASR fa", "fa.tzf.gz")];
+    const prepared = candidates.map((c) => {
+      const id = this.importModelId(c.key);
+      const existing = this.state.models.find((m) => m.id === id && m.state.kind === "installed");
+      return existing === undefined
+        ? c
+        : {
+            ...c,
+            existing_id: existing.id,
+            ...(c.terms === undefined
+              ? {}
+              : { terms: { ...c.terms, accepted: existing.terms?.accepted ?? c.terms.accepted } }),
+          };
+    });
+    const kind = /github\.com/.test(trimmed)
+      ? many
+        ? ("github_folder" as const)
+        : ("github_file" as const)
+      : /huggingface\.co/.test(trimmed)
+        ? many
+          ? ("huggingface_folder" as const)
+          : ("huggingface_file" as const)
+        : /^https?:/i.test(trimmed)
+          ? ("url" as const)
+          : /\.(tzf|gguf|onnx)/i.test(trimmed)
+            ? ("local_file" as const)
+            : ("local_folder" as const);
+    this.emitModelAdd({
+      source: trimmed,
+      status: { kind: "previewed" },
+      preview: { source: trimmed, kind, label: trimmed, candidates: prepared },
+    });
+  }
+
+  private installModelSource(candidate: string, engine: string | undefined, acceptTerms: boolean) {
+    const add = this.state.model_add;
+    if (add.status.kind !== "previewed" || add.preview === undefined) return;
+    const choice = add.preview.candidates.find((c) => c.key === candidate);
+    if (choice === undefined) return;
+    if (choice.terms !== undefined && !choice.terms.accepted && !acceptTerms) {
+      this.emitModelAdd({
+        ...add,
+        status: { kind: "failed", message: "models: 需要先同意该模型的使用条款" },
+      });
+      return;
+    }
+    const installing: ModelAddView = {
+      ...add,
+      status: { kind: "installing", candidate },
+      progress: {
+        kind: "downloading",
+        received: 0,
+        total: choice.total_bytes,
+        file: choice.files[0]?.name ?? "",
+      },
+    };
+    this.emitModelAdd(installing);
+    const id = this.importModelId(candidate);
+    const model: ModelState = {
+      id,
+      name: choice.name,
+      engine: engine === "paraformer" || engine === "sense_voice" ? engine : choice.engine,
+      tier: choice.tier,
+      capabilities: choice.capabilities,
+      languages: choice.languages,
+      size_bytes: choice.total_bytes,
+      description: choice.description,
+      recommended: false,
+      repo: add.preview.label,
+      dir: `${MOCK_MODELS_ROOT}/${id}`,
+      files: choice.files.map((f) => ({ ...f, urls: [] })),
+      terms:
+        choice.terms === undefined
+          ? undefined
+          : { ...choice.terms, accepted: choice.terms.accepted || acceptTerms },
+      active: false,
+      state: { kind: "verifying" },
+    };
+    const ready: ModelState = {
+      ...model,
+      state: {
+        kind: "installed",
+        path: `${MOCK_MODELS_ROOT}/${id}`,
+        installed_at: Math.floor(this.now() / 1000),
+      },
+    };
+    this.emitModelAdd({
+      ...installing,
+      status: { kind: "installing", candidate },
+      progress: { kind: "verifying" },
+    });
+    const models = [...this.state.models.filter((m) => m.id !== id), ready];
+    this.emit({ type: "models", models });
+    this.emit({ type: "engines", ...this.resolveEngines(this.state.settings.engines) });
+    this.emitModelAdd({
+      source: add.source,
+      status: { kind: "installed", id },
+      preview: add.preview,
+      installed_id: id,
+    });
+  }
+
+  private cancelModelSource() {
+    const add = this.state.model_add;
+    if (add.status.kind === "installing" && add.preview !== undefined) {
+      this.emitModelAdd({ ...add, status: { kind: "previewed" }, progress: undefined });
+    } else if (add.status.kind === "previewing") {
+      this.emitModelAdd({ source: "", status: { kind: "idle" } });
+    }
+  }
+
   /** What the next imports of `id` find wrong (tests); `undefined`: the files are right. */
   simulateImportProblems(
     id: string,
@@ -5050,6 +5326,11 @@ export class MockBackend implements Backend {
     return Promise.resolve();
   }
 
+  modelTermsSourceOpen(_terms: ModelTerms, link: "terms" | "policy"): Promise<void> {
+    this.modelTermsOpened.push(MOCK_TERMS_PAGES[link]);
+    return Promise.resolve();
+  }
+
   // ---- feedback (docs/feedback.md) -------------------------------------------------------------
 
   /** `feedback_diagnostics`; the phone sends feedback of its own too (user decision 2026-10-01). */
@@ -5269,7 +5550,10 @@ export class MockBackend implements Backend {
    *  the core). */
   private resolveEngines(settings: EngineSettings): EngineStatus {
     const localId = this.resolvedLocalModel(settings);
-    const localRow = this.catalogueRow(localId);
+    const localName =
+      this.catalogueRow(localId)?.name ??
+      this.state.models.find((m) => m.id === localId)?.name ??
+      localId;
     const status = resolveEngineStatus({
       settings,
       userKeys: this.userKeys,
@@ -5277,11 +5561,13 @@ export class MockBackend implements Backend {
       builtIn: this.builtIn,
       local: {
         id: localId,
-        name: localRow?.name ?? localId,
+        name: localName,
         installed: this.modelState(localId)?.kind === "installed",
       },
       localPreviewReady:
-        settings.local_preview && this.modelState(MOCK_STREAMING_MODEL_ID)?.kind === "installed",
+        settings.local_preview &&
+        this.modelState(settings.local_preview_model?.trim() || MOCK_STREAMING_MODEL_ID)?.kind ===
+          "installed",
       quotaOut: Object.fromEntries(this.quotaOut),
       listed: Object.fromEntries(this.listedModels),
       // docs/dictation.md §3.14: a phone has no library of its own.

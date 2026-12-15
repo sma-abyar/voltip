@@ -107,6 +107,7 @@ const EVENT_TYPE_SET: Record<UiEventType, null> = {
   update: null,
   models: null,
   models_location: null,
+  model_add: null,
   dictionary: null,
   rules: null,
   vocabulary_ignored: null,
@@ -204,6 +205,9 @@ const MUTATION_COMMAND_SET: Record<MutationCommand, null> = {
   model_cancel: null,
   model_remove: null,
   model_import: null,
+  model_source_preview: null,
+  model_source_install: null,
+  model_source_cancel: null,
   model_terms_accept: null,
   models_location_reset: null,
   models_location_cancel: null,
@@ -369,6 +373,14 @@ const argSchemas = {
   model_cancel: z.object({ id: z.string() }),
   model_remove: z.object({ id: z.string() }),
   model_import: z.object({ id: z.string() }),
+  model_source_preview: z.object({ source: z.string() }).strict(),
+  model_source_install: z
+    .object({
+      candidate: z.string(),
+      engine: z.string().optional(),
+      acceptTerms: z.boolean().optional(),
+    })
+    .strict(),
   model_terms_accept: z.object({ id: z.string() }),
   dictionary_add: z
     .object({
@@ -479,6 +491,7 @@ function replay(backend: TauriBackend, name: MutationCommand, args: unknown): Pr
     case "backup_notice_dismiss":
     case "models_location_reset":
     case "models_location_cancel":
+    case "model_source_cancel":
     case "update_check":
     case "update_install":
     case "serve_copy_token":
@@ -601,6 +614,10 @@ function replay(backend: TauriBackend, name: MutationCommand, args: unknown): Pr
       return backend.invoke(name, argSchemas.model_remove.parse(args));
     case "model_import":
       return backend.invoke(name, argSchemas.model_import.parse(args));
+    case "model_source_preview":
+      return backend.invoke(name, argSchemas.model_source_preview.parse(args));
+    case "model_source_install":
+      return backend.invoke(name, argSchemas.model_source_install.parse(args));
     case "model_terms_accept":
       return backend.invoke(name, argSchemas.model_terms_accept.parse(args));
     case "dictionary_add":

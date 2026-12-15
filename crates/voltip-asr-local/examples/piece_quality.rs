@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use voltip_asr_local::transcriber::language_for;
-use voltip_asr_local::{Abort, Compute, DefaultLoader, LocalDevice, Recognizer, RecognizerLoader, VadTrimmer, decode_wav, entry};
+use voltip_asr_local::{Abort, Compute, DefaultLoader, LocalDevice, Model, Recognizer, RecognizerLoader, VadTrimmer, decode_wav, entry};
 use voltip_core::ChineseScript;
 
 /// One clip of the manifest.
@@ -207,7 +207,7 @@ fn main() {
                 // The one before goes first: one recogniser in memory, as in the app.
                 drop(loaded.take());
                 let started = Instant::now();
-                let recognizer = DefaultLoader.load(entry, &dir, language, &compute).unwrap_or_else(|e| panic!("{model}: {e}"));
+                let recognizer = DefaultLoader.load(&Model::from(entry), &dir, language, &compute).unwrap_or_else(|e| panic!("{model}: {e}"));
                 loaded = Some((language, recognizer, started.elapsed().as_millis()));
             }
             let (_, recognizer, load_ms) = loaded.as_mut().unwrap();
