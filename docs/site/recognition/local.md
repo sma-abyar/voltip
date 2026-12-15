@@ -7,8 +7,8 @@ description: The speech models that run on your computer, how to download them, 
 With a local model, your recordings are recognised on your computer and no audio leaves it. Open **Speech models** in the sidebar, choose **This computer**, and download a model. Once it is downloaded, you can also switch to it from the speech model name on the home page or under the page title.
 
 <ScreenFigure src="/screens/local-en-light.webp" width="1440" height="900"
-  alt="The This computer settings on the Speech models page: where the models are saved at the top and five local models below it, one of them installed and in use; the last one, Medical dictation, says it is offered under Google’s HAI-DEF terms of use."
-  caption="Speech models › This computer, with Qwen3-ASR 0.6B installed." />
+  alt="The This computer settings on the Speech models page: where the models are saved at the top, the Add a model field for a link or local path below it, and the local model cards underneath, with none installed yet."
+  caption="Speech models › This computer, with the Add a model field above the cards." />
 
 ## The models
 
