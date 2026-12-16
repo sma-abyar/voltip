@@ -4,7 +4,7 @@
 
 # Voltip
 
-### Hold a hotkey, speak, let go: the text lands at your cursor.
+### Hold a hotkey, speak, let go: real-time transcription types at your cursor.
 
 [![CI](https://github.com/sunerpy/voltip/actions/workflows/ci.yml/badge.svg)](https://github.com/sunerpy/voltip/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sunerpy/voltip)](https://github.com/sunerpy/voltip/releases)
@@ -19,10 +19,16 @@
 
 ---
 
-Voltip is a dictation app for Windows, Linux, macOS and Android. On the computer it records while
-you hold the hotkey, recognises the speech in the cloud or on your own machine, optionally cleans
-the text up with an LLM, and pastes it into whatever app has the focus. The Android app works on
-its own, or as the computer's microphone and keyboard; an iOS app is planned for a later release.
+Voltip is a free, open-source **real-time dictation and speech-to-text app** for Windows, Linux,
+macOS and Android. Hold the hotkey and the words appear live as you speak — like the voice-to-text
+in Telegram and other modern chat apps — powered offline on your own computer by the 32 MB
+streaming **TinyASR** model (Persian and English), or by the built-in service, another on-device
+model, or your own cloud provider. AI polish optionally cleans the text up, and it is pasted at the
+cursor in whatever app has the focus. The Android app works on its own, or as the computer's
+microphone and keyboard; an iOS app is planned for a later release.
+
+Free and open source under AGPL-3.0, Voltip is an offline-capable alternative to paid cloud
+dictation and speech-to-text apps, with no account required for local recognition.
 
 ![Voltip's home page: the dictation card with the shortcut, recognition and polish with the microphone, time saved and the recent results; the relay, the paired phones and today's use of the built-in service in the sidebar](./docs/site/public/screens/home-en-light.webp)
 
@@ -43,13 +49,15 @@ https://github.com/user-attachments/assets/858ba275-ef2b-4864-ad8c-f189f354d6a9
   SiliconFlow, Alibaba Cloud Model Studio, Volcengine Doubao Speech, Tencent Cloud, iFlytek, Baidu
   AI Cloud, StepFun, Zhipu GLM, Xiaomi MiMo, or any OpenAI-compatible endpoint; Model Studio, Doubao
   Speech, Tencent Cloud, iFlytek, Baidu and StepFun can also recognise while you speak. On-device:
-  Qwen3-ASR 0.6B / 1.7B and Google's MedASR for English medical dictation through transcribe.cpp,
-  SenseVoice and Paraformer through sherpa-onnx. Qwen3-ASR runs on the GPU when there is one (Vulkan
-  on Windows and Linux, measured on NVIDIA cards; Metal on macOS) and on the CPU otherwise. MedASR
-  downloads after you agree to Google's HAI-DEF terms of use, and is used for your own dictation
-  only.
-- Live preview while you speak (a streaming Zipformer model), and output as one block, sentence by
-  sentence, or from the stream directly.
+  TinyASR (32 MB streaming model, Persian and English) and Shenava Rizeh on the CPU, Qwen3-ASR
+  0.6B / 1.7B and Google's MedASR for English medical dictation through transcribe.cpp, SenseVoice
+  and Paraformer through sherpa-onnx. Qwen3-ASR runs on the GPU when there is one (Vulkan on Windows
+  and Linux, measured on NVIDIA cards; Metal on macOS) and on the CPU otherwise. MedASR downloads
+  after you agree to Google's HAI-DEF terms of use, and is used for your own dictation only.
+- Real-time transcription while you speak: the overlay shows the live words, and output can be one
+  block, sentence by sentence, or typed directly from the stream. TinyASR streams offline on the
+  CPU for Persian and English; a 169 MB Zipformer model previews Chinese and English, and realtime
+  cloud models and the built-in service show live text as well.
 - Clean-up by an LLM (OpenAI, Groq, Google AI Studio, xAI Grok, Mistral AI, SiliconFlow, Alibaba
   Cloud Model Studio, DeepSeek, Kimi, Zhipu GLM, Volcengine Ark, Tencent Hunyuan, Xiaomi MiMo,
   OpenRouter, a local Ollama or any OpenAI-compatible endpoint), a personal dictionary that fixes
@@ -157,8 +165,9 @@ gh attestation verify Voltip_0.0.4_amd64.deb --repo sunerpy/voltip \
 </p>
 
 For on-device recognition, open Speech models in the sidebar, choose This device and download a
-model: Qwen3-ASR 0.6B (690 MB) is the recommended one, SenseVoice-small (240 MB) the lightest.
-After that no audio leaves the machine.
+model: Qwen3-ASR 0.6B (690 MB) is the recommended one, SenseVoice-small (240 MB) the lightest, and
+TinyASR (32 MB, Persian and English) the one for real-time streaming dictation on the CPU. After
+that no audio leaves the machine.
 
 The binary also has a headless command line, handy for scripts and servers:
 

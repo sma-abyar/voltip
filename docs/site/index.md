@@ -1,13 +1,13 @@
 ---
 layout: home
 markdownStyles: false
-title: Voltip — dictation for Windows, macOS, Linux and Android
+title: Voltip — real-time dictation and speech-to-text for Windows, macOS, Linux and Android
 titleTemplate: false
-description: Hold a shortcut, speak, and the text appears at your cursor in any app. Recognition on your computer or with a cloud service you choose, with optional AI polish.
+description: "Hold a shortcut and speak: Voltip turns speech into text in real time with on-device TinyASR or a cloud service, polishes it with AI and inserts it at your cursor in any app. Free, open source and offline-capable."
 
 hero:
-  text: Hold to speak,<br>release to type
-  tagline: Open-source dictation that types at your cursor in any app. Recognition runs offline with a local model, or on the built-in service or your own provider; AI polish tidies the wording with the preset you choose.
+  text: Speak in real time,<br>type at your cursor
+  tagline: "Free, open-source dictation that shows the words as you speak — like the live voice-to-text in Telegram and other chat apps — and inserts the finished text at your cursor in any app. Recognise offline with the 32 MB TinyASR streaming model, the built-in service or your own provider; AI polish tidies the wording with the preset you choose."
   actions:
     - theme: brand
       text: Download
@@ -19,7 +19,8 @@ hero:
 home:
   checks:
     - Windows, macOS, Linux and Android
-    - With a local model, the audio stays on your computer
+    - Real-time transcription while you speak
+    - "Offline with TinyASR: 32 MB, CPU-only, audio stays on your computer"
     - The built-in service is free and needs no key
     - Open source, AGPL-3.0
 
@@ -59,7 +60,7 @@ home:
         text: Hold to talk, or press once to start and again to stop; record the microphone, the sound the computer plays, or both.
       - icon: audio
         name: Recognition
-        text: A local model, the built-in service or your provider, on the whole recording or as you speak. Your dictionary's right spellings and the scene's terms go with the recording to recognition services that take a glossary, so they keep them; local models and services without one take none.
+        text: A local model such as the streaming TinyASR model, the built-in service or your provider, on the whole recording or live as you speak. Your dictionary's right spellings and the scene's terms go with the recording to recognition services that take a glossary, so they keep them; local models and services without one take none.
       - icon: book
         name: Dictionary
         text: After recognition, what a word is heard as is replaced with its right spelling, for local models and cloud services alike.
@@ -181,7 +182,7 @@ home:
           body: Strict proofreading that keeps specialist terms as they are and writes numbers, units and dates correctly.
   modes:
     title: Three ways to recognise speech
-    intro: On this computer, with the built-in service or with your own provider; switch at any time on the Speech models page.
+    intro: On this computer — including the real-time TinyASR streaming model — with the built-in service or with your own provider; switch at any time on the Speech models page.
     items:
       - icon: cpu
         label: On this computer
@@ -189,12 +190,14 @@ home:
         assure: The audio stays on this computer
         specs:
           - { term: Cost, text: Free }
-          - { term: Needs, text: "One model download, 128 MB to 1.7 GB" }
+          - { term: Needs, text: "One model download, 32 MB to 1.7 GB" }
+          - { term: Real time, text: "TinyASR shows partial words and commits sentences as you speak on the CPU" }
           - { term: GPU, text: "Qwen3-ASR and MedASR use Vulkan on Windows and Linux and Metal on macOS, and the processor without a graphics card" }
         chipsLabel: Models
         chips:
           - name: Qwen3-ASR 0.6B
           - name: Qwen3-ASR 1.7B
+          - name: TinyASR
           - name: SenseVoice Small
           - name: Paraformer
           - name: MedASR
@@ -355,8 +358,14 @@ home:
     title: Questions
     intro: More questions and troubleshooting are on the [Questions](/reference/faq) page.
     items:
+      - q: Does Voltip transcribe in real time while I speak?
+        a: Yes. The overlay shows partial words as you speak, and you can insert the text all at once, sentence by sentence, or type as you speak. The 32 MB TinyASR model streams offline on your CPU; the built-in service and realtime cloud models also show live words.
+      - q: What is TinyASR, and is Voltip free to use offline?
+        a: TinyASR is a compact streaming speech model (32 MB, Persian and English) offered in Voltip that runs on the CPU with no network. Voltip is free and open source (AGPL-3.0) on Windows, macOS, Linux and Android; on-device models, including TinyASR, work offline at no cost.
+      - q: Is Voltip an alternative to paid dictation and speech-to-text apps?
+        a: Yes. Voltip is a free, open-source dictation app with real-time transcription, a personal dictionary, AI polish, voice edit and phone pairing. Use it offline with local models or with the built-in service or your own provider.
       - q: Can I use Voltip without an internet connection?
-        a: Yes, with a [local model](/recognition/local). Download it once; recognition then works offline. AI polish needs a service, unless you run Ollama on your computer.
+        a: Yes, with a [local model](/recognition/local) such as TinyASR, Qwen3-ASR, SenseVoice or Paraformer. Download it once; recognition then works offline. AI polish needs a service, unless you run Ollama on your computer.
       - q: Does Voltip listen all the time?
         a: No. The microphone opens when you press the shortcut and closes when the recording ends.
       - q: Where do my recordings and text go?

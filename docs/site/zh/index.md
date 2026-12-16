@@ -1,13 +1,13 @@
 ---
 layout: home
 markdownStyles: false
-title: Voltip：Windows、macOS、Linux 和 Android 上的语音输入
+title: Voltip：Windows、macOS、Linux 和 Android 上的实时开源语音输入
 titleTemplate: false
-description: 按住快捷键说话，松开后文字出现在任意应用的光标处。可以在本机识别，也可以使用你选择的云端服务，并可选 AI 润色。
+description: 按住快捷键说话，Voltip 用本机 TinyASR 或云端服务实时把语音转成文字，可选 AI 润色，并插入任意应用的光标处。免费、开源，支持离线使用。
 
 hero:
-  text: 按住说话，<br>松开即输入
-  tagline: 开源的语音输入工具，文字出现在任意应用的光标处。识别可以用本机模型离线完成，也可以交给内置服务或你自己的服务商；AI 润色按你选择的预设整理措辞。
+  text: 实时语音转文字，<br>文字落在光标处
+  tagline: 免费开源的语音输入工具：说话时文字实时出现，像 Telegram 等聊天应用里的语音转文字一样即时；说完后，整理好的文字会插入任意应用的光标处。可以用 32 MB 的 TinyASR 流式模型离线识别，也可以使用内置服务或自己的服务商；AI 润色按你选择的预设整理措辞。
   actions:
     - theme: brand
       text: 下载安装
@@ -19,7 +19,8 @@ hero:
 home:
   checks:
     - Windows、macOS、Linux 和 Android
-    - 使用本地模型时，音频不离开这台电脑
+    - 说话时实时转写，悬浮窗即时显示文字
+    - TinyASR 离线识别：32 MB，仅使用 CPU，音频不离开本机
     - 内置服务免费，不需要密钥
     - 开源，AGPL-3.0
 
@@ -59,7 +60,7 @@ home:
         text: 按住说话，或按一下开始、再按一下结束；可以录麦克风、电脑正在播放的声音，或两者混合。
       - icon: audio
         name: 语音识别
-        text: 使用本机模型、内置服务或你的服务商，整段识别或边说边识别。词典的正确写法和场景的术语会随录音发给支持术语表的识别服务，让它保持这些写法；本地模型和不支持术语表的服务不接收。
+        text: 使用本机模型（例如流式 TinyASR 模型）、内置服务或你的服务商，整段识别或边说边识别。词典的正确写法和场景的术语会随录音发给支持术语表的识别服务，让它保持这些写法；本地模型和不支持术语表的服务不接收。
       - icon: book
         name: 词典
         text: 识别之后，把曾听成的写法替换为正确写法，本地模型和云端识别都适用。
@@ -181,7 +182,7 @@ home:
           instruction: 严格校对，保持专业术语原样；数字、单位、日期写规范。每个领域另有一句，例如法律文本的法条、案号和当事人名称照原样保留。
   modes:
     title: 三种识别方式
-    intro: 本机、内置服务和你的服务商，可以在「语音模型」页随时切换。
+    intro: 本机（包括实时流式 TinyASR 模型）、内置服务和你的服务商，可以在「语音模型」页随时切换。
     items:
       - icon: cpu
         label: 本机识别
@@ -189,12 +190,14 @@ home:
         assure: 音频不离开这台电脑
         specs:
           - { term: 费用, text: 免费 }
-          - { term: 准备, text: 下载一个模型，128 MB 到 1.7 GB }
+          - { term: 准备, text: 下载一个模型，32 MB 到 1.7 GB }
+          - { term: 实时, text: TinyASR 在 CPU 上边说边显示文字，并按句确认 }
           - { term: 显卡, text: Qwen3-ASR 和 MedASR 在 Windows 和 Linux 上使用 Vulkan，在 macOS 上使用 Metal；没有显卡时使用处理器 }
         chipsLabel: 可选模型
         chips:
           - name: Qwen3-ASR 0.6B
           - name: Qwen3-ASR 1.7B
+          - name: TinyASR
           - name: SenseVoice Small
           - name: Paraformer
           - name: MedASR
@@ -355,8 +358,14 @@ home:
     title: 常见问题
     intro: 更多问题和故障处理，见[常见问题](/zh/reference/faq)页。
     items:
+      - q: Voltip 能边说话边实时转写吗？
+        a: 可以。说话时悬浮窗会实时显示文字，输出方式可以是整段插入、逐句定稿或边说边输入。32 MB 的 TinyASR 模型在 CPU 上离线流式识别；内置服务和实时识别模型也会在说话时显示文字。
+      - q: TinyASR 是什么？Voltip 可以免费离线使用吗？
+        a: TinyASR 是 Voltip 提供的轻量流式语音模型（32 MB，波斯语和英语），仅用 CPU，不需要网络。Voltip 在 Windows、macOS、Linux 和 Android 上免费开源（AGPL-3.0）；包括 TinyASR 在内的本地模型都可以离线免费使用。
+      - q: Voltip 可以替代付费的语音输入和语音转文字应用吗？
+        a: 可以。Voltip 是免费开源的语音输入应用，支持实时转写、个人词典、AI 润色、语音编辑和手机配对；可以用本地模型离线使用，也可以使用内置服务或自己的服务商。
       - q: 没有网络时能用吗？
-        a: 可以，使用[本地模型](/zh/recognition/local)即可。下载一次后，识别可以离线进行。AI 润色需要服务，除非你在本机运行 Ollama。
+        a: 可以，使用 TinyASR、Qwen3-ASR、SenseVoice、Paraformer 等[本地模型](/zh/recognition/local)即可。下载一次后，识别可以离线进行。AI 润色需要服务，除非你在本机运行 Ollama。
       - q: Voltip 会一直监听吗？
         a: 不会。麦克风在你按下快捷键时打开，录音结束后关闭。
       - q: 录音和文字会发送到哪里？

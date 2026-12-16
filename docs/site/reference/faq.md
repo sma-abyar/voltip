@@ -29,9 +29,17 @@ Then open the entry's details in the history. If they say "Live transcription st
 
 Another app may hold the same key combination; **Settings → Shortcuts** shows whether it is registered. On a pure Wayland session, apps cannot register global shortcuts: bind a system shortcut to `voltip-desktop --toggle`.
 
+### Does Voltip transcribe in real time while I speak?
+
+Yes. The overlay shows words live as you speak, and the output can be inserted at once, sentence by sentence, or typed as you speak. TinyASR (32 MB, Persian and English) streams offline on the CPU; the built-in service and realtime cloud models also show live words. See [Local recognition](/recognition/local) and [Where the text goes](/dictation/output).
+
+### Is Voltip free, and can it work offline?
+
+Voltip is free and open source (AGPL-3.0). Local models such as TinyASR, Qwen3-ASR, SenseVoice and Paraformer run offline with no cost; the built-in service is free too, with per-address limits, or you can add your own provider key. See [Local recognition](/recognition/local) and [Cloud services](/recognition/cloud).
+
 ### Can I use Voltip without an internet connection?
 
-Yes, with a [local model](/recognition/local). Download it once; recognition then works offline. AI polish needs a service, unless you run Ollama on your computer.
+Yes, with a [local model](/recognition/local) such as TinyASR (32 MB, real-time streaming), Qwen3-ASR, SenseVoice or Paraformer. Download it once; recognition then works offline. AI polish needs a service, unless you run Ollama on your computer.
 
 ### It says built-in speech recognition is used up for today
 

@@ -29,9 +29,17 @@ description: Voltip 的常见问题解答和常见故障的处理方法。
 
 可能有其他应用占用了同一组合键，「设置 → 快捷键」会显示它是否注册成功。纯 Wayland 会话不允许应用注册全局快捷键，请为 `voltip-desktop --toggle` 绑定系统快捷键。
 
+### Voltip 能边说话边实时转写吗？
+
+可以。说话时悬浮窗会实时显示文字，输出可以整段插入、逐句定稿或边说边输入。TinyASR（32 MB，波斯语和英语）在 CPU 上离线流式识别；内置服务和实时识别模型也会在说话时显示文字。见[本地识别](/zh/recognition/local)和[文字的插入方式](/zh/dictation/output)。
+
+### Voltip 免费吗？可以离线使用吗？
+
+Voltip 免费开源（AGPL-3.0）。TinyASR、Qwen3-ASR、SenseVoice、Paraformer 等本地模型可以离线免费使用；内置服务同样免费，按地址限制请求次数，也可以填写自己的服务商密钥。见[本地识别](/zh/recognition/local)和[云端服务](/zh/recognition/cloud)。
+
 ### 没有网络时能用吗？
 
-可以，使用[本地模型](/zh/recognition/local)即可。下载一次后，识别可以离线进行。AI 润色需要服务，除非你在本机运行 Ollama。
+可以，使用 TinyASR（32 MB，实时流式识别）、Qwen3-ASR、SenseVoice、Paraformer 等[本地模型](/zh/recognition/local)即可。下载一次后，识别可以离线进行。AI 润色需要服务，除非你在本机运行 Ollama。
 
 ### 提示内置语音识别今日额度已用完
 

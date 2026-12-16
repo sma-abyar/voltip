@@ -1,5 +1,5 @@
 ---
-description: The speech models that run on your computer, how to download them, and when Voltip uses the graphics card or the processor.
+description: The speech models that run on your computer, including the 32 MB TinyASR streaming model for real-time offline dictation, and when Voltip uses the graphics card or the processor.
 ---
 
 # Local recognition

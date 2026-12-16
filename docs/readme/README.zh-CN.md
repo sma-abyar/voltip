@@ -4,7 +4,7 @@
 
 # Voltip
 
-### 按住热键说话，松开后文字落在光标处。
+### 按住热键实时转写，松开后文字落在光标处。
 
 [![CI](https://github.com/sunerpy/voltip/actions/workflows/ci.yml/badge.svg)](https://github.com/sunerpy/voltip/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sunerpy/voltip)](https://github.com/sunerpy/voltip/releases)
@@ -19,7 +19,9 @@
 
 ---
 
-Voltip 是 Windows、Linux、macOS 和 Android 上的语音输入工具。在电脑上，按住热键时录音，松开后交给云端或本机模型识别，可选用 LLM 润色，再粘贴到当前有焦点的应用里。Android 应用可以单独使用，也可以当电脑的麦克风和键盘；iOS 版计划在后续发布。
+Voltip 是面向 Windows、Linux、macOS 和 Android 的免费开源实时语音输入（听写与语音转文字）应用。按住热键说话时，文字实时出现，像 Telegram 等聊天应用里的语音转文字一样；电脑本机可用 32 MB 的流式 TinyASR 模型（波斯语和英语）离线完成，也可以使用内置服务、其他本地模型或自己的云端服务商。可选用 AI 润色整理文字，随后粘贴到当前有焦点的应用中。Android 应用可以单独使用，也可以当电脑的麦克风和键盘；iOS 版计划在后续发布。
+
+Voltip 以 AGPL-3.0 免费开源，是可离线使用的语音输入和语音转文字工具，也是付费云端听写应用的替代选择；本地识别不需要账号。
 
 ![Voltip 首页：听写卡与快捷键、识别与润色和麦克风、节省时间和最近的结果，侧栏显示中继、已配对的手机和内置服务的今日用量](../site/public/screens/home-zh-light.webp)
 
@@ -32,8 +34,8 @@ https://github.com/user-attachments/assets/e5262be3-e140-43eb-bfc1-edf38dc53fff
 ## 功能
 
 - 全局热键按住说话（默认 `Ctrl+Alt+Space`），也可以只用一个键，比如右 Ctrl 或鼠标侧键：按住说、松开出字；也可以按一下开始、再按一下结束，或者轻点一下锁定，适合长段口述。录音时屏幕上的悬浮胶囊显示输入强度、实时文字和结果。
-- 识别可以走云端服务商，也可以在本机跑。云端：OpenAI、Groq、xAI Grok、Mistral AI、硅基流动、阿里云百炼、火山引擎豆包语音、腾讯云、讯飞、百度智能云、阶跃星辰、智谱 GLM、小米 MiMo，或任意 OpenAI 兼容接口，其中阿里云百炼、豆包语音、腾讯云、讯飞、百度和阶跃星辰还能边说边识别。本机：Qwen3-ASR 0.6B / 1.7B 和 Google 用于英文医学口述的 MedASR（transcribe.cpp），SenseVoice、Paraformer（sherpa-onnx）。Qwen3-ASR 有 GPU 时在 GPU 上跑（Windows 和 Linux 用 Vulkan，在 NVIDIA 显卡上实测过；macOS 用 Metal），没有 GPU 时用 CPU。MedASR 要先同意 Google 的 HAI-DEF 使用条款才能下载，只用于你自己的听写。
-- 边说边出字的实时预览（流式 Zipformer 模型）；输出方式可以是整段输出、流式定稿或逐句实时插入。
+- 识别可以走云端服务商，也可以在本机跑。云端：OpenAI、Groq、xAI Grok、Mistral AI、硅基流动、阿里云百炼、火山引擎豆包语音、腾讯云、讯飞、百度智能云、阶跃星辰、智谱 GLM、小米 MiMo，或任意 OpenAI 兼容接口，其中阿里云百炼、豆包语音、腾讯云、讯飞、百度和阶跃星辰还能边说边识别。本机：TinyASR（32 MB 流式模型，波斯语和英语）和 Shenava Rizeh 在 CPU 上运行，Qwen3-ASR 0.6B / 1.7B 和 Google 用于英文医学口述的 MedASR（transcribe.cpp），SenseVoice、Paraformer（sherpa-onnx）。Qwen3-ASR 有 GPU 时在 GPU 上跑（Windows 和 Linux 用 Vulkan，在 NVIDIA 显卡上实测过；macOS 用 Metal），没有 GPU 时用 CPU。MedASR 要先同意 Google 的 HAI-DEF 使用条款才能下载，只用于你自己的听写。
+- 说话时实时转写：悬浮窗显示正在说的话，输出方式可以是整段输出、逐句定稿或边说边输入。TinyASR 在 CPU 上离线流式识别波斯语和英语；169 MB 的 Zipformer 模型用于中文和英文的本地实时预览；实时识别模型和内置服务也会在说话时显示文字。
 - 可选的 LLM 润色（OpenAI、Groq、Google AI Studio、xAI Grok、Mistral AI、硅基流动、阿里云百炼、DeepSeek、Kimi、智谱 GLM、火山方舟、腾讯混元、小米 MiMo、OpenRouter、本机的 Ollama，或任意 OpenAI 兼容接口）；个人词典专门纠正识别器总听错的词；字面和正则两种替换规则；中文统一成简体或繁体。
 - 语音编辑：选中一段文字，按住 `Ctrl+Alt+E` 说「改得正式一点」或「翻译成英文」，改写结果直接替换选区。
 - 场景：开始录音时哪个应用在前台，就按它决定这一次的润色风格、输出方式、语言和给 AI 的补充要求。
@@ -99,7 +101,7 @@ gh attestation verify Voltip_0.0.4_amd64.deb --repo sunerpy/voltip \
   <img src="./media/voltip-dictation-zh.webp" width="720" alt="光标位于笔记应用中：按住 Ctrl+Alt+Space 后，Voltip 的悬浮窗依次显示录音、识别和润色，说出的句子出现在光标处" />
 </p>
 
-想完全在本机识别，打开侧栏的「语音模型」，选「本机」，下载一个模型：推荐 Qwen3-ASR 0.6B（690 MB），最轻的是 SenseVoice-small（240 MB）。下载完之后，音频不再离开这台电脑。
+想完全在本机识别，打开侧栏的「语音模型」，选「本机」，下载一个模型：推荐 Qwen3-ASR 0.6B（690 MB），最轻的是 SenseVoice-small（240 MB），TinyASR（32 MB，波斯语和英语）适合在 CPU 上离线实时转写。下载完之后，音频不再离开这台电脑。
 
 程序还带一套无界面的命令行，适合脚本和服务器：
 

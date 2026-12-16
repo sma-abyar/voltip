@@ -1,10 +1,10 @@
 ---
-description: What Voltip is, how a dictation works from the shortcut to the cursor, and what it deliberately does not do.
+description: What Voltip is, how real-time dictation with TinyASR or a cloud service works from the shortcut to the cursor, and what it deliberately does not do.
 ---
 
 # What is Voltip
 
-Voltip is a dictation app for Windows, macOS and Linux. You hold a shortcut, speak and release it, and the text appears at your cursor in whatever app you are using.
+Voltip is a free, open-source real-time dictation app for Windows, macOS and Linux. Hold a shortcut and speak: the words appear live in the overlay — offline on this computer with the 32 MB TinyASR streaming model (Persian and English), or through the built-in service, a realtime cloud model or another local model — and on release the polished text appears at your cursor in whatever app you are using.
 
 ## Watch the tutorial
 
@@ -26,7 +26,7 @@ Voltip is a dictation app for Windows, macOS and Linux. You hold a shortcut, spe
 ## How a dictation works
 
 1. **Hold the shortcut**, Ctrl+Alt+Space by default. Voltip opens the microphone and shows a small overlay, at the bottom of the screen by default, with the input level.
-2. **Speak.** With the built-in service, a realtime model or the downloaded live transcription model, the words appear in the overlay as you say them, with a tag naming where they come from.
+2. **Speak.** With the 32 MB TinyASR streaming model, the built-in service, a realtime model or the downloaded live transcription model, the words appear in the overlay as you say them, with a tag naming where they come from.
 3. **Release the keys.** The recording is recognised, either on your computer with a downloaded model or by a cloud service. Voltip then applies your dictionary, AI polish if it is on, and your replacement rules.
 4. **The text is pasted at your cursor** in the app you were using, and a copy is saved in the history on your computer.
 
