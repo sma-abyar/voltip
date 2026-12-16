@@ -1,10 +1,12 @@
-# Manual fork packaging workflow. It is based on the repository's CI windows-cross and
-# release-candidate Linux packaging jobs, but runs only on demand (workflow_dispatch), never on a
-# push or a pull request, and uses Ubuntu runners for both targets:
+# Manual fork packaging workflow for three desktop targets, only one architecture each:
 #   - windows-x64 is cross-built on ubuntu-24.04 with cargo-xwin (same as ci.yml's windows-cross);
-#   - linux-x64 is built on ubuntu-22.04 (the glibc compatibility floor, as release-candidate.yml).
-# No Windows, macOS or Android runner is scheduled here, so an accidental run cannot consume the
-# higher-multiplier runner minutes; pick one target at a time unless both are wanted.
+#   - linux-x64 is built on ubuntu-22.04 (the glibc compatibility floor, as release-candidate.yml);
+#   - macos-arm64 (Apple Silicon / M-series) is built on macos-15.
+# It runs only on demand (workflow_dispatch), never on a push or a pull request. For a public
+# repository GitHub Actions documentation says standard GitHub-hosted runners (Linux, Windows and
+# macOS) are free and do not reduce included compute usage; this workflow uses no larger runners,
+# and its artifacts expire after 7 days. The target input runs only the requested jobs; "all"
+# runs the three in parallel.
 #
 # The packages are engine-less (VOLTIP_ALLOW_NO_BUILTIN_ENGINES=1), like upstream CI packages:
 # they need no repository secrets and local models, including the vendored native TinyASR engine,
@@ -16,14 +18,15 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: "What to build: Windows x64 (cross), Linux x64, or both"
+        description: "What to build: Windows x64, Linux x64, macOS Apple Silicon (arm64), or all"
         required: true
         type: choice
-        default: windows-x64
+        default: all
         options:
           - windows-x64
           - linux-x64
-          - both
+          - macos-arm64
+          - all
       ref:
         description: "Branch, tag or commit to build (empty: the branch this workflow was started from)"
         required: false
@@ -52,7 +55,7 @@ env:
 jobs:
   windows-x64:
     name: windows-x64 · cross-build (cargo-xwin)
-    if: inputs.target == 'windows-x64' || inputs.target == 'both'
+    if: inputs.target == 'windows-x64' || inputs.target == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -198,7 +201,7 @@ jobs:
 
   linux-x64:
     name: linux-x64 · bundle (deb, rpm, AppImage)
-    if: inputs.target == 'linux-x64' || inputs.target == 'both'
+    if: inputs.target == 'linux-x64' || inputs.target == 'all'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -313,5 +316,131 @@ jobs:
         with:
           name: fork-linux-x64-${{ steps.source.outputs.short }}
           path: dist/linux-x64
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-arm64:
+    name: macos-arm64 · Apple Silicon (ad-hoc dmg + app)
+    if: inputs.target == 'macos-arm64' || inputs.target == 'all'
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      MACOS_TARGET: aarch64-apple-darwin
+      MACOS_ARCH: aarch64
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Record the source commit
+        id: source
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          echo "short=${sha:0:7}" >>"$GITHUB_OUTPUT"
+          echo "location=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${sha}" >>"$GITHUB_OUTPUT"
+
+      - name: Rust toolchain (rust-toolchain.toml) + Apple Silicon target
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install 2>/dev/null || true
+          rustup show
+          rustup target add aarch64-apple-darwin
+          rustc --version && cargo --version
+
+      - name: CMake (transcribe.cpp / ggml source build)
+        run: command -v cmake || brew install cmake
+
+      - name: Tauri CLI (cargo tauri, pinned zip + SHA-256)
+        run: .github/scripts/install-cargo-tauri.sh
+
+      - name: cargo-about (pinned, built with its cli feature)
+        run: |
+          set -euo pipefail
+          if [ "$(cargo about --version 2>/dev/null || true)" != "cargo-about ${CARGO_ABOUT_VERSION}" ]; then
+            cargo install cargo-about --version "=${CARGO_ABOUT_VERSION}" --locked --features cli
+          fi
+          cargo about --version
+
+      - name: Cache Cargo registry and target/
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+          shared-key: fork-macos-arm64
+          cache-on-failure: true
+          cache-bin: true
+          save-if: ${{ github.ref_name == 'feat/model-import' || github.ref_name == github.event.repository.default_branch }}
+
+      - name: Re-run sherpa-onnx-sys's build script
+        run: .github/scripts/forget-sherpa-onnx-build.sh
+
+      - name: sherpa-onnx runtime archive (pinned SHA-256, retried)
+        run: .github/scripts/fetch-sherpa-onnx-archives.sh "$RUNNER_TEMP/sherpa-onnx-archives" host
+
+      - name: pnpm (packageManager in package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: package.json
+
+      - name: Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_MAJOR }}
+          cache: pnpm
+
+      - name: Install web dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache the third-party notices
+        id: notices
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/desktop/src-tauri/resources/THIRD-PARTY-NOTICES.txt
+          key: fork-notices-macos-${{ steps.source.outputs.sha }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'pnpm-lock.yaml', 'package.json', 'about.toml', 'scripts/release/third-party-notices.py', 'scripts/release/licenses/**', 'vendor/tinyasr/LICENSE', 'vendor/tinyasr/UPSTREAM_COMMIT.txt') }}
+
+      - name: Third-party notices
+        if: steps.notices.outputs.cache-hit != 'true'
+        env:
+          VOLTIP_NOTICES_SOURCE_LOCATION: ${{ steps.source.outputs.location }}
+        run: python3 scripts/release/third-party-notices.py --out apps/desktop/src-tauri/resources/THIRD-PARTY-NOTICES.txt
+
+      - name: Build Voltip.app and the dmg (ad-hoc signed)
+        run: |
+          set -euo pipefail
+          rm -rf "target/$MACOS_TARGET/release/bundle"
+          (cd apps/desktop && cargo tauri build --ci --target "$MACOS_TARGET" --no-bundle --config src-tauri/tauri.package-macos.conf.json && \
+            ../../.github/scripts/tauri-bundle-retry.sh "../../target/$MACOS_TARGET/release/bundle" -- --ci --target "$MACOS_TARGET" --bundles app,dmg --config src-tauri/tauri.package-macos.conf.json)
+
+      - name: Check the app and the dmg
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
+          .github/scripts/check-macos-bundle.sh "target/$MACOS_TARGET/release/bundle" "$version" "$MACOS_ARCH" --notices
+
+      - name: Collect dist/macos-arm64
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
+          mkdir -p dist/macos-arm64
+          cp "target/$MACOS_TARGET/release/bundle/dmg/Voltip_${version}_${MACOS_ARCH}.dmg" dist/macos-arm64/
+          ditto -c -k --keepParent "target/$MACOS_TARGET/release/bundle/macos/Voltip.app" "dist/macos-arm64/Voltip_${version}_${MACOS_ARCH}.app.zip"
+          cp apps/desktop/src-tauri/resources/THIRD-PARTY-NOTICES.txt dist/macos-arm64/
+          git archive --format=zip --output="dist/macos-arm64/Voltip_${version}_source.zip" HEAD
+          (cd dist/macos-arm64 && shasum -a 256 * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Upload dist/macos-arm64
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fork-macos-arm64-${{ steps.source.outputs.short }}
+          path: dist/macos-arm64
           if-no-files-found: error
           retention-days: 7
