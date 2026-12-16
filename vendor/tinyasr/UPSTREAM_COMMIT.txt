@@ -1,0 +1,3 @@
+https://github.com/dkaraush/tinyasr
+70ba462fabf7683f1da0252f8223a94396aca4f6
+Vendored Cargo.toml, LICENSE, README.md and Rust source. Rustfmt formatting applied; no intentional functional changes. Large models/web/C API header omitted.

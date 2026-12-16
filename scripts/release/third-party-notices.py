@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -40,6 +41,7 @@ ANDROID_TARGET = "aarch64-linux-android"
 LICENSE_FILE_PREFIXES = ("license", "licence", "copying", "notice", "ofl", "unlicense")
 RULE = "=" * 78
 # Where the Corresponding Source of each release is (AGPL-3.0 s. 6): the tag of that version.
+# A fork build can name the exact commit it built through VOLTIP_NOTICES_SOURCE_LOCATION.
 SOURCE_URL = "https://github.com/sunerpy/voltip"
 
 
@@ -121,6 +123,18 @@ def native_components(transcribe_dir: Path | None) -> list[tuple[str, str, str, 
                 raise Failure(f"transcribe.cpp vendors {name} (its THIRD-PARTY-LICENSES.md), which these notices do not carry yet")
             licence, origin, path = TRANSCRIBE_VENDORED[name]
             out.append((name, licence, origin, (transcribe_dir / path).read_text(encoding="utf-8").strip()))
+    tinyasr = ROOT / "vendor" / "tinyasr"
+    if tinyasr.is_dir() and (tinyasr / "LICENSE").is_file():
+        commit_file = tinyasr / "UPSTREAM_COMMIT.txt"
+        lines = [line.strip() for line in commit_file.read_text(encoding="utf-8").splitlines() if line.strip()] if commit_file.is_file() else []
+        origin = lines[0] if lines and lines[0].startswith("http") else "https://github.com/dkaraush/tinyasr"
+        commit = lines[1] if len(lines) > 1 and len(lines[1]) == 40 else "70ba462fabf7683f1da0252f8223a94396aca4f6"
+        out.append((
+            "TinyASR decoder (vendored native dependency)",
+            "GPL-3.0-or-later",
+            f"{origin}/tree/{commit} (vendor/tinyasr)",
+            (tinyasr / "LICENSE").read_text(encoding="utf-8").strip(),
+        ))
     out.append(("sherpa-onnx (prebuilt shared libraries)", "Apache-2.0", "https://github.com/k2-fsa/sherpa-onnx", "The licence text is the sherpa-onnx-sys crate's, under the Apache License 2.0 in the Rust section below."))
     ort = (LICENSES / "onnxruntime-LICENSE.txt").read_text(encoding="utf-8").strip()
     ort_notices = (LICENSES / "onnxruntime-ThirdPartyNotices.txt").read_text(encoding="utf-8").strip()
@@ -143,6 +157,7 @@ def bundled_artwork() -> list[tuple[str, str, str, str]]:
 
 
 def render(version: str, about: dict, pnpm: dict, natives: list[tuple[str, str, str, str]], packages_heading: str = "Web frontend packages") -> str:
+    source_location = os.environ.get("VOLTIP_NOTICES_SOURCE_LOCATION") or f"{SOURCE_URL}/tree/v{version}"
     lines = [
         f"Voltip {version} — third-party notices",
         "",
@@ -151,7 +166,7 @@ def render(version: str, about: dict, pnpm: dict, natives: list[tuple[str, str, 
         "of the License, or (at your option) any later version. Its full text follows. Voltip 0.0.20 and",
         "earlier were released under the Apache License 2.0.",
         "",
-        f"The complete source code of this version: {SOURCE_URL}/tree/v{version}",
+        f"The complete source code of this version: {source_location}",
         "",
         "Voltip includes the third-party software listed after the licence, each under its own licence,",
         "whose text follows its entry.",

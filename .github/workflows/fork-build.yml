@@ -1,0 +1,314 @@
+# Manual fork packaging workflow. It is based on the repository's CI windows-cross and
+# release-candidate Linux packaging jobs, but runs only on demand (workflow_dispatch), never on a
+# push or a pull request, and uses Ubuntu runners for both targets:
+#   - windows-x64 is cross-built on ubuntu-24.04 with cargo-xwin (same as ci.yml's windows-cross);
+#   - linux-x64 is built on ubuntu-22.04 (the glibc compatibility floor, as release-candidate.yml).
+# No Windows, macOS or Android runner is scheduled here, so an accidental run cannot consume the
+# higher-multiplier runner minutes; pick one target at a time unless both are wanted.
+#
+# The packages are engine-less (VOLTIP_ALLOW_NO_BUILTIN_ENGINES=1), like upstream CI packages:
+# they need no repository secrets and local models, including the vendored native TinyASR engine,
+# work offline. The vendored TinyASR crate (vendor/tinyasr) and its scoped GPL exception make the
+# notices, licence audit and cross-compilers work without a runtime Git fetch for TinyASR.
+name: Fork build (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "What to build: Windows x64 (cross), Linux x64, or both"
+        required: true
+        type: choice
+        default: windows-x64
+        options:
+          - windows-x64
+          - linux-x64
+          - both
+      ref:
+        description: "Branch, tag or commit to build (empty: the branch this workflow was started from)"
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: fork-build-${{ github.ref }}-${{ inputs.target }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: "1"
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+  CARGO_XWIN_VERSION: 0.20.2
+  CARGO_ABOUT_VERSION: 0.9.2
+  NODE_MAJOR: "22"
+  # Fork builds carry no built-in service secrets; local models including TinyASR work offline.
+  VOLTIP_ALLOW_NO_BUILTIN_ENGINES: "1"
+
+jobs:
+  windows-x64:
+    name: windows-x64 · cross-build (cargo-xwin)
+    if: inputs.target == 'windows-x64' || inputs.target == 'both'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Record the source commit
+        id: source
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          echo "short=${sha:0:7}" >>"$GITHUB_OUTPUT"
+          echo "location=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${sha}" >>"$GITHUB_OUTPUT"
+
+      - name: Free disk space (only when short)
+        run: .github/scripts/free-disk-space.sh 40
+
+      - name: Windows cross toolchain (nsis, clang, lld, llvm)
+        run: |
+          set -euo pipefail
+          .github/scripts/apt-install.sh nsis clang-19 lld-19 llvm-19 cmake ninja-build zip unzip
+          echo "/usr/lib/llvm-19/bin" >>"$GITHUB_PATH"
+          export PATH="/usr/lib/llvm-19/bin:$PATH"
+          lld-link --version; command -v llvm-rc; clang --version | head -1; makensis -VERSION
+
+      - name: Rust toolchain (rust-toolchain.toml) + Windows target
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install 2>/dev/null || true
+          rustup show
+          rustup target add x86_64-pc-windows-msvc
+          rustc --version && cargo --version
+
+      - name: cargo-xwin (prebuilt, pinned)
+        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: cargo-xwin@${{ env.CARGO_XWIN_VERSION }}
+
+      - name: cargo-about (prebuilt, pinned)
+        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: cargo-about@${{ env.CARGO_ABOUT_VERSION }}
+
+      - name: Tauri CLI (cargo tauri, pinned tarball + SHA-256)
+        run: .github/scripts/install-cargo-tauri.sh
+
+      - name: Cache Cargo registry and target/
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+          shared-key: fork-windows-x64
+          cache-on-failure: true
+          cache-bin: false
+          save-if: ${{ github.ref_name == 'feat/model-import' || github.ref_name == github.event.repository.default_branch }}
+
+      - name: Re-run sherpa-onnx-sys's build script
+        run: .github/scripts/forget-sherpa-onnx-build.sh
+
+      - name: sherpa-onnx runtime archive (pinned SHA-256, retried)
+        run: .github/scripts/fetch-sherpa-onnx-archives.sh "$RUNNER_TEMP/sherpa-onnx-archives" win-x64
+
+      - name: Cache the xwin MSVC CRT and SDK
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/cargo-xwin/xwin
+          key: xwin-crt-sdk-${{ runner.os }}-cargo-xwin-${{ env.CARGO_XWIN_VERSION }}
+
+      - name: Fetch the xwin MSVC CRT and SDK (retried)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "$HOME/.cache/cargo-xwin/xwin/DONE" ]; then echo "xwin CRT/SDK restored from cache"; exit 0; fi
+          for attempt in 1 2 3 4 5; do
+            if cargo xwin check --target x86_64-pc-windows-msvc -p voltip-protocol >/dev/null 2>&1 || [ -f "$HOME/.cache/cargo-xwin/xwin/DONE" ]; then
+              echo "xwin CRT/SDK ready (attempt $attempt)"; exit 0
+            fi
+            rm -rf "$HOME/.cache/cargo-xwin/xwin"
+            echo "xwin download failed (attempt $attempt), retrying in $((attempt * 20)) s"; sleep $((attempt * 20))
+          done
+          echo "::error::could not download the MSVC CRT/SDK after 5 attempts"; exit 1
+
+      - name: pnpm (packageManager in package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: package.json
+
+      - name: Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_MAJOR }}
+          cache: pnpm
+
+      - name: Install web dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache the Vulkan SDK and runtime downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/voltip-vulkan/*.tar.xz
+            ~/.cache/voltip-vulkan/*.zip
+          key: vulkan-downloads-${{ hashFiles('scripts/lib/vulkan-sdk.sh') }}
+
+      - name: Cache the third-party notices
+        id: notices
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/desktop/src-tauri/resources/THIRD-PARTY-NOTICES.txt
+          key: fork-notices-windows-${{ steps.source.outputs.sha }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'pnpm-lock.yaml', 'package.json', 'about.toml', 'scripts/release/third-party-notices.py', 'scripts/release/licenses/**', 'vendor/tinyasr/LICENSE', 'vendor/tinyasr/UPSTREAM_COMMIT.txt') }}
+
+      - name: make windows-x64 (portable zip + NSIS installer, Vulkan, licence and secret scans)
+        env:
+          VOLTIP_NOTICES_CACHED: ${{ steps.notices.outputs.cache-hit == 'true' && '1' || '0' }}
+          VOLTIP_NOTICES_SOURCE_LOCATION: ${{ steps.source.outputs.location }}
+        run: make windows-x64
+
+      - name: Include corresponding source and refresh checksums
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          git archive --format=zip --output="dist/windows-x64/Voltip_${version}_source.zip" HEAD
+          (cd dist/windows-x64 && sha256sum -- *.exe *.dll *.zip THIRD-PARTY-NOTICES.txt > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Upload dist/windows-x64
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fork-windows-x64-${{ steps.source.outputs.short }}
+          path: dist/windows-x64
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-x64:
+    name: linux-x64 · bundle (deb, rpm, AppImage)
+    if: inputs.target == 'linux-x64' || inputs.target == 'both'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Record the source commit
+        id: source
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          echo "short=${sha:0:7}" >>"$GITHUB_OUTPUT"
+          echo "location=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${sha}" >>"$GITHUB_OUTPUT"
+
+      - name: Free disk space (only when short)
+        run: .github/scripts/free-disk-space.sh 40
+
+      - name: Linux system dependencies (Tauri bundler, webkit2gtk, ALSA, X11, rpm tools)
+        run: |
+          set -euo pipefail
+          .github/scripts/apt-install.sh \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libdbus-1-dev \
+            libayatana-appindicator3-dev librsvg2-dev libasound2-dev libssl-dev \
+            libx11-dev libxtst-dev libxcb1-dev patchelf pkg-config file xdg-utils binutils cmake \
+            libvulkan1 squashfs-tools rpm cpio zip unzip
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install 2>/dev/null || true
+          rustup show
+          rustc --version && cargo --version
+
+      - name: Tauri CLI (cargo tauri, pinned tarball + SHA-256)
+        run: .github/scripts/install-cargo-tauri.sh
+
+      - name: cargo-about (prebuilt, pinned)
+        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: cargo-about@${{ env.CARGO_ABOUT_VERSION }}
+
+      - name: Cache Cargo registry and target/
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+          shared-key: fork-linux-x64
+          cache-on-failure: true
+          cache-bin: false
+          save-if: ${{ github.ref_name == 'feat/model-import' || github.ref_name == github.event.repository.default_branch }}
+
+      - name: Re-run sherpa-onnx-sys's build script
+        run: .github/scripts/forget-sherpa-onnx-build.sh
+
+      - name: sherpa-onnx runtime archive (pinned SHA-256, retried)
+        run: .github/scripts/fetch-sherpa-onnx-archives.sh "$RUNNER_TEMP/sherpa-onnx-archives" host
+
+      - name: pnpm (packageManager in package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: package.json
+
+      - name: Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_MAJOR }}
+          cache: pnpm
+
+      - name: Install web dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Clear old bundles from a restored target/
+        run: rm -rf target/release/bundle
+
+      - name: Cache the Vulkan SDK download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/voltip-vulkan/*.tar.xz
+          key: vulkan-downloads-linux-${{ hashFiles('scripts/lib/vulkan-sdk.sh') }}
+
+      - name: Cache the third-party notices
+        id: notices
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/desktop/src-tauri/resources/THIRD-PARTY-NOTICES.txt
+          key: fork-notices-linux-${{ steps.source.outputs.sha }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'pnpm-lock.yaml', 'package.json', 'about.toml', 'scripts/release/third-party-notices.py', 'scripts/release/licenses/**', 'vendor/tinyasr/LICENSE', 'vendor/tinyasr/UPSTREAM_COMMIT.txt') }}
+
+      - name: make linux-x64 (deb, rpm, AppImage, Vulkan, licence and secret scans)
+        env:
+          VOLTIP_NOTICES_CACHED: ${{ steps.notices.outputs.cache-hit == 'true' && '1' || '0' }}
+          VOLTIP_NOTICES_SOURCE_LOCATION: ${{ steps.source.outputs.location }}
+          VOLTIP_BUILD_NOTE: GitHub Actions fork build
+        run: make linux-x64
+
+      - name: Include corresponding source and refresh checksums
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          git archive --format=zip --output="dist/linux-x64/Voltip_${version}_source.zip" HEAD
+          (cd dist/linux-x64 && sha256sum -- *.deb *.rpm *.AppImage *.zip build-info.txt > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Upload dist/linux-x64
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fork-linux-x64-${{ steps.source.outputs.short }}
+          path: dist/linux-x64
+          if-no-files-found: error
+          retention-days: 7

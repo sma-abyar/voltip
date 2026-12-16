@@ -6921,7 +6921,6 @@ dependencies = [
 [[package]]
 name = "tinyasr"
 version = "0.1.0"
-source = "git+https://github.com/dkaraush/tinyasr?rev=70ba462fabf7683f1da0252f8223a94396aca4f6#70ba462fabf7683f1da0252f8223a94396aca4f6"
 
 [[package]]
 name = "tinystr"

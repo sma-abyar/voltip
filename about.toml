@@ -25,3 +25,8 @@ ignore-dev-dependencies = true
 # third-party software.
 [private]
 ignore = true
+
+# TinyASR is intentionally linked as GPL-3.0-or-later for this fork; its licence and provenance are
+# kept in vendor/tinyasr/.
+[tinyasr]
+accepted = ["GPL-3.0-or-later"]

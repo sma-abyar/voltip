@@ -26,7 +26,12 @@ done
 # ships staged into src-tauri/resources/linux/ for tauri.linux.conf.json.
 . scripts/lib/vulkan-sdk.sh && voltip_vulkan_env linux
 # The packages carry the third-party licence texts (/usr/share/doc/voltip/THIRD-PARTY-NOTICES.txt).
-python3 scripts/release/third-party-notices.py --out apps/desktop/src-tauri/resources/THIRD-PARTY-NOTICES.txt
+# VOLTIP_NOTICES_CACHED=1: CI restored the file from a cache keyed on every input of the generator.
+if [ "${VOLTIP_NOTICES_CACHED:-0}" = 1 ] && [ -s apps/desktop/src-tauri/resources/THIRD-PARTY-NOTICES.txt ]; then
+  echo "build-linux-x64: THIRD-PARTY-NOTICES.txt from the CI cache"
+else
+  python3 scripts/release/third-party-notices.py --out apps/desktop/src-tauri/resources/THIRD-PARTY-NOTICES.txt
+fi
 out=${1:-dist/linux-x64}
 info=${2:-$out/build-info.txt}
 

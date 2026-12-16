@@ -87,6 +87,13 @@ allow = [
 
 # The workspace's own crates (`publish = false` in Cargo.toml) carry the project's licence; the
 # allow-list above is for third-party code.
+# TinyASR is intentionally vendored and linked as GPL-3.0-or-later for this fork (see
+# vendor/tinyasr/UPSTREAM_COMMIT.txt and TINYASR_INTEGRATION.md); the exception is scoped to this
+# one crate and does not widen the permissive allow-list above.
+[[licenses.exceptions]]
+name = "tinyasr"
+allow = ["GPL-3.0-or-later"]
+
 [licenses.private]
 ignore = true
 

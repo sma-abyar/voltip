@@ -34,7 +34,7 @@ members = [
     "apps/mobile-rn/rust",
     "apps/mobile-rn/rust/bindgen",
 ]
-exclude = ["apps/desktop/node_modules", "apps/mobile/node_modules", "apps/mobile-rn/node_modules", "packages"]
+exclude = ["vendor/tinyasr", "apps/desktop/node_modules", "apps/mobile/node_modules", "apps/mobile-rn/node_modules", "packages"]
 
 [workspace.package]
 # Static on purpose. The app version is package.json's: release-please bumps it, tauri.conf.json
@@ -57,7 +57,8 @@ unwrap_used = "warn"
 expect_used = "warn"
 
 [workspace.dependencies]
-tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "70ba462fabf7683f1da0252f8223a94396aca4f6", version = "=0.1.0" }
+# Vendored native CPU TinyASR API v9, pinned by vendor/tinyasr/UPSTREAM_COMMIT.txt.
+tinyasr = { path = "vendor/tinyasr", version = "=0.1.0" }
 # Multi-pattern literal matching for the personal dictionary and the literal replacement rules
 # (docs/dictation.md §16); already in the graph through `regex`.
 aho-corasick = "=1.1.5"
