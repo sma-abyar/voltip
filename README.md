@@ -13,7 +13,7 @@
 
 [Website](https://voltip.firlab.app) · [Try it online](https://voltip.firlab.app/guide/try) · [Video](#video) · [Features](#features) · [Install](#install) · [Quick start](#quick-start) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Documentation](#documentation) · [Community](#community)
 
-[**English**](./README.md) · [简体中文](./docs/readme/README.zh-CN.md)
+[**English**](./README.md) · [简体中文](./docs/readme/README.zh-CN.md) · [فارسی](./docs/readme/README.fa.md)
 
 </div>
 

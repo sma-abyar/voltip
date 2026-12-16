@@ -1,0 +1,177 @@
+<div align="center">
+
+<img src="../../apps/desktop/src-tauri/icons/128x128.png" alt="Voltip" width="96" />
+
+# Voltip
+
+### یک کلید میان‌بر را نگه دار، صحبت کن، رها کن: رونویسی هم‌زمان در محل نشانگر تایپ می‌شود.
+
+[![CI](https://github.com/sunerpy/voltip/actions/workflows/ci.yml/badge.svg)](https://github.com/sunerpy/voltip/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/sunerpy/voltip)](https://github.com/sunerpy/voltip/releases)
+[![codecov](https://codecov.io/gh/sunerpy/voltip/branch/main/graph/badge.svg)](https://codecov.io/gh/sunerpy/voltip)
+[![License](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](../../LICENSE)
+
+[وب‌سایت](https://voltip.firlab.app) · [امتحان آنلاین](https://voltip.firlab.app/guide/try) · [ویدئو](#ویدئو) · [ویژگی‌ها](#ویژگی‌ها) · [نصب](#نصب) · [شروع سریع](#شروع-سریع) · [حریم خصوصی](#حریم-خصوصی) · [ساخت از منبع](#ساخت-از-منبع) · [مستندات](#مستندات) · [انجمن](#انجمن)
+
+[English](../../README.md) · [简体中文](./README.zh-CN.md) · [**فارسی**](./README.fa.md)
+
+</div>
+
+---
+
+Voltip یک اپلیکیشن **رونویسی هم‌زمان (real-time) و تبدیل گفتار به متن** رایگان و متن‌باز برای Windows، Linux، macOS و Android است. کلید میان‌بر را نگه دار و صحبت کن؛ کلمات همان لحظه که حرف می‌زنی به‌صورت زنده نمایش داده می‌شوند — شبیه تبدیل ویس به متن در Telegram و دیگر اپ‌های چت مدرن — و روی کامپیوتر خودت به‌صورت آفلاین با مدل استریمینگ **TinyASR** (۳۲ مگابایت، فارسی و انگلیسی) یا با سرویس داخلی، مدل دیگر روی دستگاه، یا ارائه‌دهنده ابری خودت اجرا می‌شود. در صورت تمایل، AI polish متن را تمیز می‌کند و نتیجه در محل نشانگر در هر اپلیکیشنی paste می‌شود. اپ Android به‌تنهایی یا به‌عنوان میکروفون و کیبورد کامپیوتر کار می‌کند؛ اپ iOS برای نسخه‌های بعدی برنامه‌ریزی شده است.
+
+Voltip تحت AGPL-3.0 رایگان و متن‌باز است؛ جایگزینی قابل‌استفاده به‌صورت آفلاین برای اپ‌های پرداختی دیکته و تبدیل گفتار به متن ابری است و برای تشخیص محلی به حساب کاربری نیاز ندارد.
+
+![صفحه اصلی Voltip: کارت دیکته با میان‌بر، تشخیص و polish با میکروفون، زمان صرفه‌جویی‌شده و نتایج اخیر؛ همچنین relay، گوشی‌های جفت‌شده و مصرف امروز سرویس داخلی در نوار کناری](../site/public/screens/home-en-light.webp)
+
+## ویدئو
+
+آموزش Voltip در ۲ دقیقه و ۵۰ ثانیه: نصب، اولین دیکته، AI polish، ویرایش صوتی، تشخیص روی کامپیوتر، دیکشنری و تاریخچه. با نسخه 0.1.3 ضبط شده؛ [نسخه چینی](./README.zh-CN.md#视频) در README چینی قرار دارد.
+
+https://github.com/user-attachments/assets/858ba275-ef2b-4864-ad8c-f189f354d6a9
+
+## ویژگی‌ها
+
+- Push-to-talk با کلید میان‌بر جهانی (`Ctrl+Alt+Space` به‌صورت پیش‌فرض) یا یک کلید مثل Right Ctrl یا دکمه کناری ماوس: نگه دار و حرف بزن، برای شروع و توقف دوباره فشار بده، یا با یک ضربه یک ضبط طولانی را قفل کن. یک کپسول شناور قدرت ورودی، متن زنده و نتیجه را نشان می‌دهد.
+- تشخیص گفتار از ارائه‌دهنده ابری یا روی دستگاه. ابری: OpenAI، Groq، xAI Grok، Mistral AI، SiliconFlow، Alibaba Cloud Model Studio، Volcengine Doubao Speech، Tencent Cloud، iFlytek، Baidu AI Cloud، StepFun، Zhipu GLM، Xiaomi MiMo یا هر endpoint سازگار با OpenAI؛ Model Studio، Doubao Speech، Tencent Cloud، iFlytek، Baidu و StepFun هنگام صحبت هم می‌توانند تشخیص دهند. روی دستگاه: TinyASR (مدل استریمینگ ۳۲ مگابایتی، فارسی و انگلیسی) و Shenava Rizeh روی CPU، Qwen3-ASR 0.6B / 1.7B و MedASR گوگل برای دیکته پزشکی انگلیسی از طریق transcribe.cpp، SenseVoice و Paraformer از طریق sherpa-onnx. Qwen3-ASR در صورت وجود GPU روی GPU اجرا می‌شود (Vulkan در Windows و Linux، آزمایش‌شده روی کارت‌های NVIDIA؛ Metal در macOS) و در غیر این صورت روی CPU. MedASR پس از پذیرش شرایط HAI-DEF گوگل دانلود می‌شود و فقط برای دیکته خودت استفاده می‌شود.
+- رونویسی هم‌زمان هنگام صحبت: کپسول شناور کلمات زنده را نشان می‌دهد و خروجی می‌تواند یک‌جا، جمله‌به‌جمله یا مستقیم از stream تایپ شود. TinyASR به‌صورت آفلاین روی CPU برای فارسی و انگلیسی stream می‌کند؛ یک مدل Zipformer 169 مگابایتی پیش‌نمایش چینی و انگلیسی را نشان می‌دهد و مدل‌های realtime ابری و سرویس داخلی هم متن زنده را نمایش می‌دهند.
+- تمیزکاری با LLM (OpenAI، Groq، Google AI Studio، xAI Grok، Mistral AI، SiliconFlow، Alibaba Cloud Model Studio، DeepSeek، Kimi، Zhipu GLM، Volcengine Ark، Tencent Hunyuan، Xiaomi MiMo، OpenRouter، Ollama محلی یا هر endpoint سازگار با OpenAI)، دیکشنری شخصی برای اصلاح کلماتی که تشخیص‌دهنده مدام اشتباه می‌شنود، قواعد جایگزینی literal و regex، و یکسان‌سازی چینی ساده / سنتی.
+- ویرایش صوتی: متن را انتخاب کن، `Ctrl+Alt+E` را نگه دار و بگو «رسمی‌ترش کن» یا «به انگلیسی ترجمه کن»؛ بازنویسی جای انتخاب را می‌گیرد.
+- صحنه‌ها (Scenes): اپلیکیشنی که هنگام شروع در فوکس است، سبک polish، حالت خروجی، زبان و دستورالعمل‌های اضافی آن ضبط را انتخاب می‌کند.
+- ضبط‌های طولانی: میکروفون، صدای پخش‌شده کامپیوتر یا هر دو را با حذف echo بلندگو تا دو ساعت در یک ضبط ضبط کن. ضبط هنگام صحبت بخش‌بخش رونویسی می‌شود تا متن کمی بعد از توقف آماده باشد. در تاریخچه، یک preset هوش مصنوعی متن طولانی را بخش‌بخش پردازش می‌کند (چینی ⇄ انگلیسی ترجمه می‌دهد، Key points خلاصه) و ضبط به‌صورت زیرنویس SRT یا متن ساده export می‌شود.
+- گوشی به‌عنوان میکروفون و کیبورد: یک گوشی Android را با QR یا کد ۶ رقمی جفت کن. روی گوشی نگه دار و حرف بزن (صدا به‌صورت end-to-end رمزنگاری و با Opus فشرده می‌شود)، یا تایپ کن یا clipboard را بفرست؛ متن در محل نشانگر کامپیوتر ظاهر می‌شود. کامپیوتر می‌تواند جفت‌شدن را برای گوشی بعدی باز نگه دارد.
+- گوشی به‌تنهایی: وقتی کامپیوتری آنلاین نیست، گوشی خودش گفتار را تشخیص و تمیز می‌کند و متن را کپی می‌کند. ارائه‌دهندگان گفتار و AI، presetها، دیکشنری، قواعد، صحنه‌ها و تاریخچه خودش را دارد: همه امکانات به‌جز مدل‌های محلی. تاریخچه و تنظیمات کامپیوتر جفت‌شده برای خواندن به گوشی sync می‌شود و آنچه گوشی به‌تنهایی تشخیص داده به‌صورت کپی به کامپیوتر می‌رود.
+
+## نصب
+
+### یک خط دستور
+
+Windows 10/11، در PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/sunerpy/voltip/main/scripts/install.ps1 | iex
+```
+
+Linux (x86_64) و macOS (Apple silicon یا Intel)، در ترمینال:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sunerpy/voltip/main/scripts/install.sh | sh
+```
+
+اسکریپت‌ها بسته مناسب کامپیوتر را انتخاب می‌کنند، آن را همراه `SHA256SUMS` همان release دانلود می‌کنند و تا زمانی که checksum تطابق نداشته باشد چیزی نصب نمی‌کنند:
+
+- Windows: نصب‌کننده per-user، بی‌صدا اجرا می‌شود (بدون درخواست دسترسی administrator)؛ Voltip بعد از اتمام شروع می‌شود.
+- Linux: فایل `.deb` از طریق `apt` در صورت وجود (رمز عبور می‌پرسد)، در غیر این صورت AppImage در `~/.local/bin` با ورودی منوی برنامه‌ها.
+- macOS: dmg مناسب پردازنده Mac، به‌صورت خودکار تشخیص داده می‌شود (حتی از ترمینال Rosetta)؛ اپ در `/Applications` یا در صورت عدم دسترسی نوشتن در `~/Applications` قرار می‌گیرد. با این روش بدون هشدار Gatekeeper باز می‌شود.
+
+گزینه‌ها بعد از pipe به `sh` داده می‌شوند: `curl -fsSL … | VOLTIP_VERSION=0.0.4 sh` نسخه مشخص را نصب می‌کند، `VOLTIP_PACKAGE=appimage` در سیستم مبتنی بر Debian از AppImage استفاده می‌کند و `VOLTIP_INSTALL_DIR` محل AppImage یا اپ Mac را تغییر می‌دهد. در PowerShell ابتدا `$env:VOLTIP_VERSION = "0.0.4"` را اجرا کن. دستورها اسکریپت‌ها را از `main` می‌خوانند؛ برای استفاده از نسخه همراه یک release، tag آن (مثلاً `v0.0.4`) را جای `main` بگذار.
+
+### بسته‌ها
+
+هر [release](https://github.com/sunerpy/voltip/releases) شامل بسته‌ها، `SHA256SUMS` و build attestationهاست:
+
+| پلتفرم | بسته | توضیحات |
+|---|---|---|
+| Windows 10/11 x64 | `*_x64-setup.exe` (نصب‌کننده per-user)، `*_x64-portable.zip` (استخراج و اجرای `voltip-desktop.exe`؛ DLLهای کنارش را نگه دار) | هنوز code-sign نشده: SmartScreen در اولین اجرا هشدار می‌دهد. |
+| Linux x64 | `.deb`، `.AppImage` | ساخته‌شده روی Ubuntu 22.04، نیازمند glibc 2.34 یا جدیدتر؛ `.deb` به `libwebkit2gtk-4.1-0`، `libvulkan1` و یک BLAS (`libblas3`، از 0.0.5) وابسته است و AppImage به FUSE 2 (`libfuse2`). X11 و Wayland. |
+| سرور Linux x64 | `voltip-server-*-linux-x64.tar.gz` | سرویس گفتار محلی برای سرور بدون دسکتاپ (پایین‌تر)؛ `install.sh --server` بدون root نصب می‌کند. |
+| macOS 11+ (Apple silicon) | .dmg | M1 یا جدیدتر |
+| macOS 11+ (Intel) | .dmg | Macهای Intel |
+| Android 8.0+ (64-bit Arm) | `Voltip_*_android_arm64.apk` | روی گوشی باز کن تا نصب شود. `.aab` بسته Google Play است. از 0.0.50 کنترل‌های بومی Android در صفحات اپ استفاده می‌شود؛ روی 0.0.49 و قدیمی‌تر نصب می‌شود و جفت‌شدن، تنظیمات و تاریخچه را حفظ می‌کند. |
+
+بسته‌های Mac شامل `*_aarch64.dmg` (Apple silicon) و `*_x64.dmg` (Intel) هستند که با گواهی self-signed خود پروژه امضا شده‌اند و notarized نیستند. روی Mac، dmg را باز کن و Voltip را به Applications بکش. اجرای اول به‌دلیل notarized نبودن مسدود می‌شود: در macOS 15 و جدیدتر به System Settings → Privacy & Security برو و Open Anyway را بزن؛ در macOS 11 تا 14 روی Voltip در Applications کلیک‌راست (Control-click) کن و Open را انتخاب کن. در ترمینال، `xattr -dr com.apple.quarantine /Applications/Voltip.app` همان کار را می‌کند. به‌روزرسانی‌ها از داخل اپ نصب می‌شوند و مجوزهای میکروفون و Accessibility را حفظ می‌کنند. تحویل keychain پس از نصب در 0.0.15 و 0.0.16 کار نکرد؛ بنابراین 0.0.16 هنگام نصب اولین release دارای اصلاح pre-install، برای هر آیتم keychain یک بار سؤال می‌کند. به‌روزرسانی درون‌اپی بین دو release اصلاح‌شده نمی‌پرسد. اگر دیکته کار نکرد، Voltip را در Accessibility و Microphone خاموش و دوباره روشن کن.
+
+بسته‌های release یک سرویس پیش‌فرض تشخیص و تمیزکاری دارند، بنابراین دیکته قبل از هر تنظیمی کار می‌کند. هر زمان می‌توانی به ارائه‌دهنده دیگر یا مدل روی دستگاه سوییچ کنی.
+
+برای بررسی خودت دانلود، آن را با خط مربوطه در `SHA256SUMS` مقایسه کن (`sha256sum` یا `shasum -a 256` در Mac) و محل build را بررسی کن:
+
+```bash
+gh attestation verify Voltip_0.0.4_amd64.deb --repo sunerpy/voltip \
+  --signer-workflow sunerpy/voltip/.github/workflows/release-candidate.yml
+```
+
+## شروع سریع
+
+1. Voltip را شروع کن. صفحه خانه باز می‌شود و با سرویس پیش‌فرض آماده دیکته است. مجوز ناموجود (میکروفون و در macOS دسترسی Accessibility) همان‌جا با دکمه اعطا نمایش داده می‌شود؛ Settings → General → Setup guide میان‌بر، موتور و یک تست ضبط را راهنمایی می‌کند.
+2. نشانگر را در هر فیلد متنی بگذار، `Ctrl+Alt+Space` را نگه دار، صحبت کن، رها کن.
+3. در جلسه خالص Wayland میان‌بر جهانی وجود ندارد. یک میان‌بر compositor به `voltip-desktop --toggle` وصل کن (و برای ویرایش صوتی `--edit-toggle`).
+
+<p align="center">
+  <img src="./media/voltip-dictation-en.webp" width="720" alt="یک ویرایشگر یادداشت با نشانگر داخل آن: نگه داشتن Ctrl+Alt+Space کپسول Voltip را می‌آورد که گوش می‌دهد، رونویسی و polish می‌کند و جمله گفته‌شده در محل نشانگر ظاهر می‌شود" />
+</p>
+
+برای تشخیص روی دستگاه، در نوار کناری Speech models را باز کن، This device را انتخاب کن و یک مدل دانلود کن: Qwen3-ASR 0.6B (690 MB) پیشنهادی است، SenseVoice-small (240 MB) سبک‌ترین و TinyASR (32 MB، فارسی و انگلیسی) مدل دیکته استریمینگ هم‌زمان روی CPU است. بعد از آن هیچ صدایی از دستگاه خارج نمی‌شود.
+
+باینری یک خط فرمان headless هم دارد که برای اسکریپت‌ها و سرورها مناسب است:
+
+```bash
+voltip-desktop --list-models                      # کتابخانه مدل‌ها و نصب‌شده‌ها
+voltip-desktop --download-model qwen3-asr-0.6b    # قابل ادامه و با بررسی sha256
+voltip-desktop --transcribe-file sample.wav --json
+voltip-desktop --list-compute                     # threadهای CPU و GPUهای موجود
+```
+
+برنامه‌های دیگر روی کامپیوتر، مثل دیکته Paseo از گوشی، می‌توانند از طریق یک `/v1/audio/transcriptions` سازگار با OpenAI از تشخیص، دیکشنری و presetهای Voltip استفاده کنند: در اپ Settings → Local service را روشن کن یا `voltip-server` را روی سرور Linux بدون دسکتاپ اجرا کن (`curl -fsSL https://raw.githubusercontent.com/sunerpy/voltip/main/scripts/install.sh | sh -s -- --server`). فقط به همین کامپیوتر گوش می‌دهد و هر درخواست توکن دارد؛ [Local service](https://voltip.firlab.app/recognition/service) را ببین.
+
+تشخیص همچنین می‌تواند روی سرور Linux خودت با GPU NVIDIA اجرا شود: یک دستور vLLM با Qwen3-ASR پشت یک gateway با بررسی access token و محدودیت درخواست مستقر می‌کند، با HTTPS برای دامنه، و Voltip آن را به‌عنوان custom endpoint استفاده می‌کند (`curl -fsSL https://raw.githubusercontent.com/sunerpy/voltip/main/deploy/selfhost/install.sh | sudo sh -s -- --domain asr.example.com --install-deps`؛ جزئیات در [Self-hosted recognition](https://voltip.firlab.app/recognition/self-host)).
+
+## حریم خصوصی
+
+صدا فقط به سرویس تشخیص انتخابی تو می‌رود، یا وقتی از مدل روی دستگاه استفاده می‌کنی هیچ‌جا نمی‌رود؛ صفحه موتور و صفحه خانه می‌گویند کدام است. کلیدهای ارائه‌دهنده در keychain سیستم‌عامل (Windows Credential Manager، macOS Keychain، Secret Service در Linux) ذخیره می‌شوند و بعد از ذخیره دیگر نمایش داده نمی‌شوند. تاریخچه روی کامپیوتر می‌ماند و می‌تواند محدود یا خاموش شود.
+
+گوشی و کامپیوتر با handshake Noise XX و کد ایمنی که در هر دو صفحه مقایسه می‌کنی جفت می‌شوند. از طریق یک relay متصل می‌شوند که ترافیک را end-to-end رمزنگاری‌شده جلو می‌برد؛ relay نه صدا و نه متن را نمی‌بیند. بعد از قطع شبکه خودشان دوباره وصل می‌شوند. [docs/threat-model.md](../threat-model.md) فهرست می‌کند که این محافظت در برابر چه چیزی است.
+
+## ساخت از منبع
+
+به Rust (نسخه پین‌شده در `rust-toolchain.toml`)، Node 22 با pnpm 9، `cmake` و در Linux بسته‌های سیستمی Tauri (`libwebkit2gtk-4.1-dev`، `libgtk-3-dev`، `libasound2-dev`، فهرست کامل در `.github/workflows/ci.yml`) نیاز داری.
+
+```bash
+pnpm install --frozen-lockfile
+make desktop-dev      # اجرای اپ دسکتاپ با hot reload
+make verify           # همه بررسی‌های CI: فرمت، lint، تست، coverage، مجوزها
+make help             # بقیه موارد
+
+# بسته‌ها. بدون سرویس پیش‌فرض (پایین‌تر) اسکریپت‌ها متوقف می‌شوند مگر اینکه بگویی:
+VOLTIP_ALLOW_NO_BUILTIN_ENGINES=1 make linux-x64     # .deb، .rpm و .AppImage در dist/linux-x64
+VOLTIP_ALLOW_NO_BUILTIN_ENGINES=1 make windows-x64   # نصب‌کننده و zip پرتابل، cross-build از Linux
+```
+
+هر دو اسکریپت بسته‌سازی backend Vulkan را build می‌کنند. Vulkan SDK پین‌شده (و برای Windows، loader خنثی `vulkan-1.dll`) را در `~/.cache/voltip-vulkan` دانلود و SHA-256 آن را بررسی می‌کنند.
+
+build از منبع سرویس پیش‌فرض ندارد: در اپ یک ارائه‌دهنده یا مدل روی دستگاه انتخاب کن. برای baking پیش‌فرض‌های خودت، `.env.build.example` را به `.env.build` کپی و پر کن؛ اسکریپت‌های build آن را می‌خوانند و `.github/README-secrets.md` هر مقدار را توضیح می‌دهد.
+
+هر بسته `THIRD-PARTY-NOTICES.txt` دارد: مجوز crateهای Rust، بسته‌های فرانت‌اند، فونت‌ها و کتابخانه‌های بومی (sherpa-onnx، ONNX Runtime، transcribe.cpp با کد ggml، miniz و Silero VAD، Vulkan loader) که در آن هستند. `scripts/release/third-party-notices.py` آن را می‌نویسد؛ اسکریپت‌های بسته برای این کار به `cargo-about` نیاز دارند (`cargo install cargo-about --locked --features cli`).
+
+## مستندات
+
+راهنمای کاربر در [voltip.firlab.app](https://voltip.firlab.app) به انگلیسی و [چینی](https://voltip.firlab.app/zh/) است؛ صفحات آن در [docs/site](../site/README.md) قرار دارند.
+
+اسناد طراحی به چینی هستند:
+
+- [docs/architecture.md](../architecture.md): هسته Rust، دو پوسته Tauri و نحوه ارتباطشان.
+- [docs/dictation.md](../dictation.md): خط لوله دیکته، موتورها، مدل‌ها، میان‌برها و تزریق متن.
+- [docs/pairing.md](../pairing.md)، [docs/protocol.md](../protocol.md) و [docs/threat-model.md](../threat-model.md): جفت‌شدن و کانال رمزنگاری‌شده.
+- [docs/frontend.md](../frontend.md): رابط کاربری و قرارداد IPC.
+- [docs/runbook.md](../runbook.md): build، بسته‌بندی، relay و releaseها.
+- [docs/feedback.md](../feedback.md): بازخورد داخل اپ چه می‌فرستد و endpoint پشت آن.
+- [docs/acceptance.md](../acceptance.md): هر ویژگی به کد و تست‌هایش نگاشت شده است.
+
+## انجمن
+
+- Telegram: [گروه Voltip](https://t.me/+gUetkPz35KgwNDg1)
+- WeChat: گروه Voltip و Official Account «六月水蓝». کد گروه هفت روز اعتبار دارد و هر هفته عوض می‌شود؛ اگر WeChat گفت منقضی شده، Official Account را دنبال کن یا به گروه Telegram بپیوند.
+
+| گروه Telegram | گروه WeChat | Official Account «六月水蓝» |
+| :---: | :---: | :---: |
+| <img src="../site/public/community/telegram-group.png" width="180" alt="کد QR گروه Telegram موضوع Voltip" /> | <img src="../site/public/community/wechat-group.png" width="180" alt="کد QR گروه WeChat موضوع Voltip" /> | <img src="../site/public/community/wechat-official-account.jpg" width="180" alt="کد QR Official Account در WeChat: 六月水蓝" /> |
+
+مشکل را در [GitHub issues](https://github.com/sunerpy/voltip/issues) گزارش بده یا از بخش Feedback پایین نوار کناری اپ پیشنهاد بده.
+
+## مشارکت
+
+Issue و pull request پذیرفته می‌شود. [AGENTS.md](../../AGENTS.md) ساختار و قواعد کد را دارد، [CONTRIBUTING.md](../../CONTRIBUTING.md) روند کار را؛ مشکلات امنیتی را همان‌طور که در [SECURITY.md](../../SECURITY.md) گفته شده گزارش بده.
+
+## مجوز
+
+[GNU Affero General Public License v3.0 or later](../../LICENSE) (AGPL-3.0-or-later). نسخه‌های 0.0.20 و قدیمی‌تر تحت Apache License 2.0 منتشر شده‌اند و همان مجوز را حفظ می‌کنند.
