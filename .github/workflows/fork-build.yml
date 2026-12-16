@@ -134,14 +134,17 @@ jobs:
         run: |
           set -euo pipefail
           if [ -f "$HOME/.cache/cargo-xwin/xwin/DONE" ]; then echo "xwin CRT/SDK restored from cache"; exit 0; fi
-          for attempt in 1 2 3 4 5; do
-            if cargo xwin check --target x86_64-pc-windows-msvc -p voltip-protocol >/dev/null 2>&1 || [ -f "$HOME/.cache/cargo-xwin/xwin/DONE" ]; then
+          for attempt in 1 2 3; do
+            echo "xwin check attempt $attempt"
+            if cargo xwin check --target x86_64-pc-windows-msvc -p voltip-protocol; then
               echo "xwin CRT/SDK ready (attempt $attempt)"; exit 0
             fi
+            if [ -f "$HOME/.cache/cargo-xwin/xwin/DONE" ]; then echo "xwin CRT/SDK ready after check"; exit 0; fi
+            ls -la "$HOME/.cache/cargo-xwin" 2>&1 || true
             rm -rf "$HOME/.cache/cargo-xwin/xwin"
             echo "xwin download failed (attempt $attempt), retrying in $((attempt * 20)) s"; sleep $((attempt * 20))
           done
-          echo "::error::could not download the MSVC CRT/SDK after 5 attempts"; exit 1
+          echo "::error::could not download the MSVC CRT/SDK after 3 attempts"; exit 1
 
       - name: pnpm (packageManager in package.json)
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
