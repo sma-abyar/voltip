@@ -1,0 +1,15 @@
+/* Subpages reuse style.css (purple design); this file only adds article layout. */
+.page{max-width:780px;margin:auto;padding:8px 0 10px}
+.page h1{font-size:clamp(30px,4.6vw,52px);text-align:start;line-height:1.35;padding:0;margin:18px 0 14px}
+:lang(en) .page h1{line-height:1.12}
+.page>section{display:block;padding:30px 0}
+.page .lead{font-size:19px;color:#494263}
+.crumbs{font-size:14px;color:var(--muted);padding-top:22px}
+.crumbs a{color:var(--muted);font-weight:600}
+.page details{border-bottom:1px solid var(--line);padding:14px 0}
+.page summary{cursor:pointer;font-weight:700;font-size:18px}
+.page details p{margin:10px 0 4px;max-width:68ch}
+.related{display:flex;flex-wrap:wrap;gap:10px 22px;padding:8px 0 4px}
+.page table{margin:14px 0 6px}
+.page li{margin-top:8px}
+.page ol li+li{margin-top:8px}

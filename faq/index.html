@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>پرسش‌های متداول تایپ صوتی فارسی و TinyASR | Voltip</title>
+<meta name="description" content="پاسخ پرسش‌های واقعی درباره ولتیپ با TinyASR: رایگان بودن، کار آفلاین، نیاز به GPU، زبان‌ها و مدل فارسی، فرق با Whisper و ولتیپ اصلی، و حریم خصوصی صدا.">
+<link rel="canonical" href="https://sma-abyar.github.io/voltip/faq/">
+<link rel="alternate" hreflang="fa" href="https://sma-abyar.github.io/voltip/faq/">
+<link rel="alternate" hreflang="en" href="https://sma-abyar.github.io/voltip/en/faq/">
+<link rel="alternate" hreflang="x-default" href="https://sma-abyar.github.io/voltip/faq/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="پرسش‌های متداول تایپ صوتی فارسی و TinyASR | Voltip">
+<meta property="og:description" content="پاسخ پرسش‌های واقعی درباره ولتیپ با TinyASR: رایگان بودن، کار آفلاین، نیاز به GPU، زبان‌ها و مدل فارسی، فرق با Whisper و ولتیپ اصلی، و حریم خصوصی صدا.">
+<meta property="og:url" content="https://sma-abyar.github.io/voltip/faq/">
+<meta property="og:image" content="https://sma-abyar.github.io/voltip/voltip.png">
+<meta property="og:locale" content="fa_IR">
+<meta name="theme-color" content="#efecff">
+<link rel="icon" href="../voltip.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../pages.css">
+<script defer src="../demo.js"></script>
+</head>
+<body>
+<div class="top"><header><a href="../" dir="ltr" class="brand"><img src="../voltip.png" width="43" height="43" alt="">Voltip</a>
+<nav><a href="../">خانه</a><a href="https://github.com/sma-abyar/voltip" dir="ltr">GitHub</a>
+<a class="lang" href="../en/faq/" lang="en">English</a></nav></header></div>
+<main class="page">
+<nav class="crumbs" aria-label="breadcrumb"><a href="https://sma-abyar.github.io/voltip/">Voltip with TinyASR</a> / پرسش‌های متداول</nav>
+<h1>پرسش‌هایی که واقعاً پرسیده می‌شوند</h1>
+<p class="lead">پاسخ‌ها به رفتار واقعی همین فورک اشاره می‌کنند؛ جایی که عددی می‌بینید، منبعش در صفحه بنچمارک است.</p>
+
+<section>
+<details><summary>آیا رایگان است؟</summary><p>بله. برنامه با مجوز AGPL-3.0 منتشر شده و حالت محلی آن به اشتراک یا کلید API نیاز ندارد. مدل‌ها را هم می‌توانید رایگان بگیرید؛ اعتبار سازندگان در بسته انتشار هست.</p></details>
+<details><summary>بدون اینترنت کار می‌کند؟</summary><p>بعد از دانلود برنامه و مدل، بله. تشخیص گفتار روی CPU خودتان انجام می‌شود. برای آفلاین ماندن، AI polish و سرویس‌های جایگزین ابری را خاموش کنید.</p></details>
+<details><summary>GPU لازم است؟</summary><p>نه. مدل‌های TinyASR و Shenava Rizeh روی CPU اجرا می‌شوند و در آزمون ما با دو رشته CPU سریع‌تر از زمان واقعی پردازش کردند (RTF بین 0.19 تا 0.31).</p></details>
+<details><summary>به چه زبان‌هایی دیکته می‌کند؟</summary><p>به زبان مدل انتخاب‌شده. مدل آماده فارسی/انگلیسی است و مدل‌های TinyASR برای عربی، ترکی، آذربایجانی، روسی، اوکراینی، چینی، آلمانی و ده‌ها زبان دیگر را هم می‌توانید با فایل یا لینک اضافه کنید.</p></details>
+<details><summary>برای فارسی کدام مدل بهتر است؟</summary><p>در آزمون ۹ قطعه‌ای خودمان مدل TinyASR fa در فارسی بهترین بود (WER ‏4.20٪) اما در انگلیسی ضعیف (19.18٪). برای هر دو زبان en-fa متعادل است و Shenava Rizeh ‏1.5 در فارسی 4.90٪ داشت. چند جمله از صدای خودتان را امتحان کنید.</p></details>
+<details><summary>فرق TinyASR و Whisper چیست؟</summary><p>TinyASR مدل‌های کوچک حدود ۳۰ مگابایتی برای اجرا روی CPU است؛ در بنچمارک سازندگانش در فارسی روی FLEURS از مدل‌های Whisper جدول خطای کمتری دارد، ولی در انگلیسی مدل‌های بزرگ Whisper جلوترند. جزئیات در صفحه مقایسه است.</p></details>
+<details><summary>فرق این فورک با ولتیپ اصلی چیست؟</summary><p>این فورک مستقل از پروژه متن‌باز ولتیپ (sunerpy) است و سهم ما افزودن موتور TinyASR، پشتیبانی از مدل‌های سازگار و وارد کردن مدل با فایل یا لینک است. محصول رسمی ولتیپ نیستیم و اعتبار بالادست حفظ شده است.</p></details>
+<details><summary>آیا صدایم به سرور فرستاده می‌شود؟</summary><p>در حالت محلی نه. اگر مدل محلی انتخاب شده و AI polish و سرویس ابری خاموش باشد، تشخیص روی دستگاه شماست. دانلود برنامه و مدل شبکه‌ای است.</p></details>
+<details><summary>مدل جدید چطور نصب کنم؟</summary><p>در Speech models گزینه Add a model را بزنید، لینک یا مسیر فایل .tzf یا .tzf.gz را بدهید، با Check بررسی و نصب کنید. فایل Silero VAD همراه مدل هم لازم است.</p></details>
+<details><summary>روی سیستم ضعیف جواب می‌دهد؟</summary><p>مدل‌ها کوچک‌اند و روی CPU اجرا می‌شوند؛ آزمون ما روی ویندوز با دو رشته CPU انجام شد. اگر سیستم خیلی ضعیفی دارید، مدل fa سبک‌ترین گزینه آزمون ما بود (RTF ‏0.19).</p></details>
+<details><summary>در Word و پیام‌رسان کار می‌کند؟</summary><p>بله، در هر برنامه‌ای که متن می‌گیرد: کلیک کنید، میان‌بر را نگه دارید، صحبت کنید و رها کنید. میان‌بر پیش‌فرض این نسخه Ctrl + Alt + Space است.</p></details>
+<details><summary>Shenava Rizeh را چطور اجرا کنم؟</summary><p>فایل .tzf نسخه 1.5 یا 1.6 را از Hugging Face سازنده (Reza2kn) بگیرید و در Speech models با Add a model وارد کنید. راهنما در صفحه Shenava Rizeh است.</p></details>
+</section>
+<section><h2>راهنماها</h2><div class="related"><a href="../installation/">راهنمای نصب</a><a href="../privacy/">حریم خصوصی</a><a href="../benchmarks/">بنچمارک</a><a href="../persian-voice-typing/">تایپ صوتی فارسی</a></div></section>
+</main>
+<footer><div>این صفحه متعلق به فورک مستقل <a href="https://github.com/sma-abyar/voltip">sma-abyar/voltip</a> از پروژهٔ <a href="https://github.com/sunerpy/voltip">Voltip</a> است. موتور TinyASR از <a dir="ltr" href="https://github.com/dkaraush/tinyasr">dkaraush</a> (GPL-3.0) و مدل‌های Shenava Rizeh از Reza2kn هستند.</div><a dir="ltr" href="https://github.com/sma-abyar/voltip/blob/main/LICENSE">AGPL-3.0</a></footer>
+<script type="application/ld+json">[{"@context": "https://schema.org", "@type": "FAQPage", "name": "پرسش‌های متداول تایپ صوتی فارسی و TinyASR | Voltip", "url": "https://sma-abyar.github.io/voltip/faq/", "inLanguage": "fa", "isPartOf": {"@type": "WebSite", "name": "Voltip with TinyASR", "url": "https://sma-abyar.github.io/voltip/"}}, {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Voltip with TinyASR", "item": "https://sma-abyar.github.io/voltip/"}, {"@type": "ListItem", "position": 2, "name": "پرسش‌های متداول", "item": "https://sma-abyar.github.io/voltip/faq/"}]}, {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "آیا رایگان است؟", "acceptedAnswer": {"@type": "Answer", "text": "بله. برنامه با مجوز AGPL-3.0 منتشر شده و حالت محلی آن به اشتراک یا کلید API نیاز ندارد. مدل‌ها را هم می‌توانید رایگان بگیرید؛ اعتبار سازندگان در بسته انتشار هست."}}, {"@type": "Question", "name": "بدون اینترنت کار می‌کند؟", "acceptedAnswer": {"@type": "Answer", "text": "بعد از دانلود برنامه و مدل، بله. تشخیص گفتار روی CPU خودتان انجام می‌شود. برای آفلاین ماندن، AI polish و سرویس‌های جایگزین ابری را خاموش کنید."}}, {"@type": "Question", "name": "GPU لازم است؟", "acceptedAnswer": {"@type": "Answer", "text": "نه. مدل‌های TinyASR و Shenava Rizeh روی CPU اجرا می‌شوند و در آزمون ما با دو رشته CPU سریع‌تر از زمان واقعی پردازش کردند (RTF بین 0.19 تا 0.31)."}}, {"@type": "Question", "name": "به چه زبان‌هایی دیکته می‌کند؟", "acceptedAnswer": {"@type": "Answer", "text": "به زبان مدل انتخاب‌شده. مدل آماده فارسی/انگلیسی است و مدل‌های TinyASR برای عربی، ترکی، آذربایجانی، روسی، اوکراینی، چینی، آلمانی و ده‌ها زبان دیگر را هم می‌توانید با فایل یا لینک اضافه کنید."}}, {"@type": "Question", "name": "برای فارسی کدام مدل بهتر است؟", "acceptedAnswer": {"@type": "Answer", "text": "در آزمون ۹ قطعه‌ای خودمان مدل TinyASR fa در فارسی بهترین بود (WER ‏4.20٪) اما در انگلیسی ضعیف (19.18٪). برای هر دو زبان en-fa متعادل است و Shenava Rizeh ‏1.5 در فارسی 4.90٪ داشت. چند جمله از صدای خودتان را امتحان کنید."}}, {"@type": "Question", "name": "فرق TinyASR و Whisper چیست؟", "acceptedAnswer": {"@type": "Answer", "text": "TinyASR مدل‌های کوچک حدود ۳۰ مگابایتی برای اجرا روی CPU است؛ در بنچمارک سازندگانش در فارسی روی FLEURS از مدل‌های Whisper جدول خطای کمتری دارد، ولی در انگلیسی مدل‌های بزرگ Whisper جلوترند. جزئیات در صفحه مقایسه است."}}, {"@type": "Question", "name": "فرق این فورک با ولتیپ اصلی چیست؟", "acceptedAnswer": {"@type": "Answer", "text": "این فورک مستقل از پروژه متن‌باز ولتیپ (sunerpy) است و سهم ما افزودن موتور TinyASR، پشتیبانی از مدل‌های سازگار و وارد کردن مدل با فایل یا لینک است. محصول رسمی ولتیپ نیستیم و اعتبار بالادست حفظ شده است."}}, {"@type": "Question", "name": "آیا صدایم به سرور فرستاده می‌شود؟", "acceptedAnswer": {"@type": "Answer", "text": "در حالت محلی نه. اگر مدل محلی انتخاب شده و AI polish و سرویس ابری خاموش باشد، تشخیص روی دستگاه شماست. دانلود برنامه و مدل شبکه‌ای است."}}, {"@type": "Question", "name": "مدل جدید چطور نصب کنم؟", "acceptedAnswer": {"@type": "Answer", "text": "در Speech models گزینه Add a model را بزنید، لینک یا مسیر فایل .tzf یا .tzf.gz را بدهید، با Check بررسی و نصب کنید. فایل Silero VAD همراه مدل هم لازم است."}}, {"@type": "Question", "name": "روی سیستم ضعیف جواب می‌دهد؟", "acceptedAnswer": {"@type": "Answer", "text": "مدل‌ها کوچک‌اند و روی CPU اجرا می‌شوند؛ آزمون ما روی ویندوز با دو رشته CPU انجام شد. اگر سیستم خیلی ضعیفی دارید، مدل fa سبک‌ترین گزینه آزمون ما بود (RTF ‏0.19)."}}, {"@type": "Question", "name": "در Word و پیام‌رسان کار می‌کند؟", "acceptedAnswer": {"@type": "Answer", "text": "بله، در هر برنامه‌ای که متن می‌گیرد: کلیک کنید، میان‌بر را نگه دارید، صحبت کنید و رها کنید. میان‌بر پیش‌فرض این نسخه Ctrl + Alt + Space است."}}, {"@type": "Question", "name": "Shenava Rizeh را چطور اجرا کنم؟", "acceptedAnswer": {"@type": "Answer", "text": "فایل .tzf نسخه 1.5 یا 1.6 را از Hugging Face سازنده (Reza2kn) بگیرید و در Speech models با Add a model وارد کنید. راهنما در صفحه Shenava Rizeh است."}}]}]</script>
+</body></html>

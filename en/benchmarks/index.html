@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinyASR Benchmarks: Our Results and the Makers’ Numbers | Voltip</title>
+<meta name="description" content="A citable TinyASR benchmark page: our fork’s real results on 9 FLEURS clips kept separate from the TinyASR makers’ 73-language benchmark, with reproduction steps and CSV data.">
+<link rel="canonical" href="https://sma-abyar.github.io/voltip/en/benchmarks/">
+<link rel="alternate" hreflang="fa" href="https://sma-abyar.github.io/voltip/benchmarks/">
+<link rel="alternate" hreflang="en" href="https://sma-abyar.github.io/voltip/en/benchmarks/">
+<link rel="alternate" hreflang="x-default" href="https://sma-abyar.github.io/voltip/benchmarks/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="TinyASR Benchmarks: Our Results and the Makers’ Numbers | Voltip">
+<meta property="og:description" content="A citable TinyASR benchmark page: our fork’s real results on 9 FLEURS clips kept separate from the TinyASR makers’ 73-language benchmark, with reproduction steps and CSV data.">
+<meta property="og:url" content="https://sma-abyar.github.io/voltip/en/benchmarks/">
+<meta property="og:image" content="https://sma-abyar.github.io/voltip/voltip.png">
+<meta property="og:locale" content="en_US">
+<meta name="theme-color" content="#efecff">
+<link rel="icon" href="../../voltip.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../pages.css">
+<script defer src="../../demo.js"></script>
+</head>
+<body>
+<div class="top"><header><a href="../" dir="ltr" class="brand"><img src="../../voltip.png" width="43" height="43" alt="">Voltip</a>
+<nav><a href="../">Home</a><a href="https://github.com/sma-abyar/voltip" dir="ltr">GitHub</a>
+<a class="lang" href="../../benchmarks/" lang="fa">فارسی</a></nav></header></div>
+<main class="page">
+<nav class="crumbs" aria-label="breadcrumb"><a href="https://sma-abyar.github.io/voltip/en/">Voltip with TinyASR</a> / Benchmarks</nav>
+<h1>Benchmarks: which number came from where</h1>
+<p class="lead">We do not mix two kinds of numbers: the first table is our own test on this fork; the makers’ table is TinyASR’s published benchmark and says nothing about our hardware.</p>
+
+<section>
+<h2>Our test: five models, nine clips</h2>
+<p>We transcribed six Persian and three English FLEURS clips with this fork on Windows using two CPU threads. RTF is processing time divided by audio duration; lower is faster. This is file transcription only, not a public ranking.</p>
+<div class="scroll"><table><thead><tr><th>Model</th><th>Persian WER</th><th>Persian CER</th><th>English WER</th><th>English CER</th><th>RTF</th></tr></thead><tbody><tr><th scope="row" dir="ltr">TinyASR en-fa</th><td dir="ltr">7.69%</td><td dir="ltr">1.28%</td><td dir="ltr">8.22%</td><td dir="ltr">3.72%</td><td dir="ltr">0.31</td></tr><tr><th scope="row" dir="ltr">Shenava Rizeh 1.5</th><td dir="ltr">4.90%</td><td dir="ltr">0.92%</td><td dir="ltr">9.59%</td><td dir="ltr">4.02%</td><td dir="ltr">0.30</td></tr><tr><th scope="row" dir="ltr">Shenava Rizeh 1.6</th><td dir="ltr">5.59%</td><td dir="ltr">1.47%</td><td dir="ltr">8.22%</td><td dir="ltr">3.41%</td><td dir="ltr">0.26</td></tr><tr class="hl"><th scope="row" dir="ltr">TinyASR fa</th><td dir="ltr">4.20%</td><td dir="ltr">0.73%</td><td dir="ltr">19.18%</td><td dir="ltr">10.84%</td><td dir="ltr">0.19</td></tr><tr><th scope="row" dir="ltr">Lombalo</th><td dir="ltr">6.29%</td><td dir="ltr">2.02%</td><td dir="ltr">9.59%</td><td dir="ltr">4.02%</td><td dir="ltr">0.26</td></tr></tbody></table></div>
+<p class="fine"><a href="../../clip-counts.csv">Per-clip error counts (CSV)</a></p>
+<p>Per-clip error counts are in a CSV next to the site. Method: unify Arabic yeh/keh, digits and letter case; convert punctuation and ZWNJ to spaces; strip diacritics; CER is computed after removing spaces.</p>
+<h2>The TinyASR makers’ benchmark</h2>
+<p>The TinyASR makers compared their roughly 34 MB model against Google MLKit, Apple Speech, Whisper models, Qwen3-ASR and SenseVoice across 73 languages and 209 benchmarks. The Persian and English FLEURS excerpt:</p>
+<div class="scroll"><table><thead><tr><th>Model</th><th>Download size</th><th>Persian · WER</th><th>English · WER</th></tr></thead><tbody><tr class="hl"><th scope="row" dir="ltr">TinyASR</th><td dir="ltr">~34 MB</td><td dir="ltr">5.48%</td><td dir="ltr">7.77%</td></tr><tr><th scope="row" dir="ltr">Google MLKit</th><td dir="ltr">~50 MB</td><td dir="ltr">—</td><td dir="ltr">11.62%</td></tr><tr><th scope="row" dir="ltr">Apple Speech</th><td dir="ltr">~182 MB</td><td dir="ltr">—</td><td dir="ltr">7.43%</td></tr><tr><th scope="row" dir="ltr">Moonshine</th><td dir="ltr">~120 MB</td><td dir="ltr">—</td><td dir="ltr">12.04%</td></tr><tr><th scope="row" dir="ltr">Whisper Small</th><td dir="ltr">488 MB</td><td dir="ltr">55.92%</td><td dir="ltr">6.69%</td></tr><tr><th scope="row" dir="ltr">Whisper Large v3 Turbo</th><td dir="ltr">1.6 GB</td><td dir="ltr">18.12%</td><td dir="ltr">4.69%</td></tr><tr><th scope="row" dir="ltr">Qwen3-ASR 0.6B</th><td dir="ltr">1.2 GB</td><td dir="ltr">45.78%</td><td dir="ltr">4.30%</td></tr><tr><th scope="row" dir="ltr">SenseVoice-Small</th><td dir="ltr">470 MB</td><td dir="ltr">—</td><td dir="ltr">7.73%</td></tr></tbody></table></div>
+<p>Lower error is better. On this Persian subset TinyASR beats every model in the table; in English the multi-gigabyte models are ahead.</p>
+<h2>Reproduce it</h2>
+<ol><li>Install the latest fork release and get the models from Speech models.</li><li>Transcribe each clip as a file and record the text and processing time.</li><li>Compute WER/CER with the normalization above.</li></ol>
+</section>
+<section><h2>Guides</h2><div class="related"><a href="../../en/models/">Models &amp; languages</a><a href="../../en/whisper-vs-tinyasr/">TinyASR vs Whisper</a><a href="../../en/shenava-rizeh/">Shenava Rizeh</a><a href="../../en/tinyasr-desktop/">TinyASR desktop</a></div></section>
+</main>
+<footer><div>This page belongs to the independent <a href="https://github.com/sma-abyar/voltip">sma-abyar/voltip</a> fork of <a href="https://github.com/sunerpy/voltip">Voltip</a>. The TinyASR engine is by <a dir="ltr" href="https://github.com/dkaraush/tinyasr">dkaraush</a> (GPL-3.0), and the Shenava Rizeh models are by Reza2kn.</div><a dir="ltr" href="https://github.com/sma-abyar/voltip/blob/main/LICENSE">AGPL-3.0</a></footer>
+<script type="application/ld+json">[{"@context": "https://schema.org", "@type": "TechArticle", "name": "TinyASR Benchmarks: Our Results and the Makers’ Numbers | Voltip", "url": "https://sma-abyar.github.io/voltip/en/benchmarks/", "inLanguage": "en", "isPartOf": {"@type": "WebSite", "name": "Voltip with TinyASR", "url": "https://sma-abyar.github.io/voltip/en/"}}, {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Voltip with TinyASR", "item": "https://sma-abyar.github.io/voltip/en/"}, {"@type": "ListItem", "position": 2, "name": "Benchmarks", "item": "https://sma-abyar.github.io/voltip/en/benchmarks/"}]}]</script>
+</body></html>

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مدل‌های TinyASR و زبان‌های قابل استفاده | Voltip with TinyASR</title>
+<meta name="description" content="زبان‌ها به مدل انتخاب‌شده بستگی دارد: مدل آماده فارسی/انگلیسی در برنامه است و مدل‌های TinyASR برای ده‌ها زبان دیگر را می‌توانید با فایل یا لینک اضافه کنید.">
+<link rel="canonical" href="https://sma-abyar.github.io/voltip/models/">
+<link rel="alternate" hreflang="fa" href="https://sma-abyar.github.io/voltip/models/">
+<link rel="alternate" hreflang="en" href="https://sma-abyar.github.io/voltip/en/models/">
+<link rel="alternate" hreflang="x-default" href="https://sma-abyar.github.io/voltip/models/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="مدل‌های TinyASR و زبان‌های قابل استفاده | Voltip with TinyASR">
+<meta property="og:description" content="زبان‌ها به مدل انتخاب‌شده بستگی دارد: مدل آماده فارسی/انگلیسی در برنامه است و مدل‌های TinyASR برای ده‌ها زبان دیگر را می‌توانید با فایل یا لینک اضافه کنید.">
+<meta property="og:url" content="https://sma-abyar.github.io/voltip/models/">
+<meta property="og:image" content="https://sma-abyar.github.io/voltip/voltip.png">
+<meta property="og:locale" content="fa_IR">
+<meta name="theme-color" content="#efecff">
+<link rel="icon" href="../voltip.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../pages.css">
+<script defer src="../demo.js"></script>
+</head>
+<body>
+<div class="top"><header><a href="../" dir="ltr" class="brand"><img src="../voltip.png" width="43" height="43" alt="">Voltip</a>
+<nav><a href="../">خانه</a><a href="https://github.com/sma-abyar/voltip" dir="ltr">GitHub</a>
+<a class="lang" href="../en/models/" lang="en">English</a></nav></header></div>
+<main class="page">
+<nav class="crumbs" aria-label="breadcrumb"><a href="https://sma-abyar.github.io/voltip/">Voltip with TinyASR</a> / مدل‌ها و زبان‌ها</nav>
+<h1>زبان، از مدل می‌آید؛ نه از برنامه</h1>
+<p class="lead">برنامه خودش «فارسی» یا «انگلیسی» نیست؛ مدل انتخابی تعیین می‌کند به چه زبانی دیکته کنید. یک مدل آماده فارسی/انگلیسی داخل برنامه هست و بقیه مدل‌های TinyASR را با فایل یا لینک اضافه می‌کنید.</p>
+
+<section>
+<div class="scroll"><table><thead><tr><th>مدل TinyASR</th><th>حجم</th><th>خطای گزارش‌شده سازندگان (FLEURS)</th></tr></thead><tbody><tr><th scope="row" dir="ltr">Persian (en-fa)</th><td dir="ltr">28.7 MB</td><td dir="ltr">WER 5.87%</td></tr><tr><th scope="row" dir="ltr">English (en-fa)</th><td dir="ltr">28.7 MB</td><td dir="ltr">WER 7.62%</td></tr><tr><th scope="row" dir="ltr">Arabic (ar)</th><td dir="ltr">29.8 MB</td><td dir="ltr">WER 4.73%</td></tr><tr><th scope="row" dir="ltr">Turkish / Azerbaijani (tr-az)</th><td dir="ltr">29.9 MB</td><td dir="ltr">WER 7.72% / 10.47%</td></tr><tr><th scope="row" dir="ltr">German / French (fr-de)</th><td dir="ltr">30.8 MB</td><td dir="ltr">WER 6.88% / 8.35%</td></tr><tr><th scope="row" dir="ltr">Russian / Ukrainian (en-ru-uk)</th><td dir="ltr">31.9 MB</td><td dir="ltr">WER 5.47% / 6.13%</td></tr><tr><th scope="row" dir="ltr">Chinese (zh)</th><td dir="ltr">35.5 MB</td><td dir="ltr">CER 9.16%</td></tr></tbody></table></div>
+<p class="fine"><a href="../model-scores.csv">جدول کامل مدل‌ها (CSV)</a></p>
+<p>نمونه‌ای از مدل‌های TinyASR و خطای گزارش‌شده سازندگان روی FLEURS (WER مگر جایی که CER نوشته شده). جدول کامل زبان‌ها در فایل CSV سایت موجود است.</p>
+<h2>مدل دیگری اضافه کنم؟</h2>
+<ol><li>در بخش Speech models گزینه Add a model را بزنید.</li><li>لینک فایل .tzf یا .tzf.gz بدهید یا مسیر فایل روی کامپیوتر را انتخاب کنید.</li><li>با Check بررسی و نصب کنید؛ به فایل Silero VAD همراه مدل هم نیاز دارید.</li></ol>
+<h2>کدام مدل فارسی؟</h2>
+<p>برای فارسی خالص مدل fa در آزمون ما بهترین بود؛ برای فارسی و انگلیسی با هم en-fa متعادل‌تر است. اعداد در صفحه بنچمارک است.</p>
+</section>
+<section><h2>راهنماها</h2><div class="related"><a href="../shenava-rizeh/">Shenava Rizeh</a><a href="../benchmarks/">بنچمارک</a><a href="../installation/">راهنمای نصب</a><a href="../persian-voice-typing/">تایپ صوتی فارسی</a></div></section>
+</main>
+<footer><div>این صفحه متعلق به فورک مستقل <a href="https://github.com/sma-abyar/voltip">sma-abyar/voltip</a> از پروژهٔ <a href="https://github.com/sunerpy/voltip">Voltip</a> است. موتور TinyASR از <a dir="ltr" href="https://github.com/dkaraush/tinyasr">dkaraush</a> (GPL-3.0) و مدل‌های Shenava Rizeh از Reza2kn هستند.</div><a dir="ltr" href="https://github.com/sma-abyar/voltip/blob/main/LICENSE">AGPL-3.0</a></footer>
+<script type="application/ld+json">[{"@context": "https://schema.org", "@type": "TechArticle", "name": "مدل‌های TinyASR و زبان‌های قابل استفاده | Voltip with TinyASR", "url": "https://sma-abyar.github.io/voltip/models/", "inLanguage": "fa", "isPartOf": {"@type": "WebSite", "name": "Voltip with TinyASR", "url": "https://sma-abyar.github.io/voltip/"}}, {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Voltip with TinyASR", "item": "https://sma-abyar.github.io/voltip/"}, {"@type": "ListItem", "position": 2, "name": "مدل‌ها و زبان‌ها", "item": "https://sma-abyar.github.io/voltip/models/"}]}]</script>
+</body></html>

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinyASR vs Whisper: Size, CPU Speed and Persian | Voltip</title>
+<meta name="description" content="TinyASR vs Whisper compared: roughly 30 MB CPU models against hundreds-of-MB to multi-GB models, especially for Persian. Numbers from the makers’ benchmark and our own test.">
+<link rel="canonical" href="https://sma-abyar.github.io/voltip/en/whisper-vs-tinyasr/">
+<link rel="alternate" hreflang="fa" href="https://sma-abyar.github.io/voltip/whisper-vs-tinyasr/">
+<link rel="alternate" hreflang="en" href="https://sma-abyar.github.io/voltip/en/whisper-vs-tinyasr/">
+<link rel="alternate" hreflang="x-default" href="https://sma-abyar.github.io/voltip/whisper-vs-tinyasr/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="TinyASR vs Whisper: Size, CPU Speed and Persian | Voltip">
+<meta property="og:description" content="TinyASR vs Whisper compared: roughly 30 MB CPU models against hundreds-of-MB to multi-GB models, especially for Persian. Numbers from the makers’ benchmark and our own test.">
+<meta property="og:url" content="https://sma-abyar.github.io/voltip/en/whisper-vs-tinyasr/">
+<meta property="og:image" content="https://sma-abyar.github.io/voltip/voltip.png">
+<meta property="og:locale" content="en_US">
+<meta name="theme-color" content="#efecff">
+<link rel="icon" href="../../voltip.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../pages.css">
+<script defer src="../../demo.js"></script>
+</head>
+<body>
+<div class="top"><header><a href="../" dir="ltr" class="brand"><img src="../../voltip.png" width="43" height="43" alt="">Voltip</a>
+<nav><a href="../">Home</a><a href="https://github.com/sma-abyar/voltip" dir="ltr">GitHub</a>
+<a class="lang" href="../../whisper-vs-tinyasr/" lang="fa">فارسی</a></nav></header></div>
+<main class="page">
+<nav class="crumbs" aria-label="breadcrumb"><a href="https://sma-abyar.github.io/voltip/en/">Voltip with TinyASR</a> / TinyASR vs Whisper</nav>
+<h1>TinyASR or Whisper? It depends on your question</h1>
+<p class="lead">If English matters most and you have the space and time, the large Whisper models lead in English. If a small model, CPU execution and Persian matter, that is what TinyASR is built for.</p>
+
+<section>
+<div class="scroll"><table><thead><tr><th>Model</th><th>Download size</th><th>Persian · WER</th><th>English · WER</th></tr></thead><tbody><tr class="hl"><th scope="row" dir="ltr">TinyASR</th><td dir="ltr">~34 MB</td><td dir="ltr">5.48%</td><td dir="ltr">7.77%</td></tr><tr><th scope="row" dir="ltr">Google MLKit</th><td dir="ltr">~50 MB</td><td dir="ltr">—</td><td dir="ltr">11.62%</td></tr><tr><th scope="row" dir="ltr">Apple Speech</th><td dir="ltr">~182 MB</td><td dir="ltr">—</td><td dir="ltr">7.43%</td></tr><tr><th scope="row" dir="ltr">Moonshine</th><td dir="ltr">~120 MB</td><td dir="ltr">—</td><td dir="ltr">12.04%</td></tr><tr><th scope="row" dir="ltr">Whisper Small</th><td dir="ltr">488 MB</td><td dir="ltr">55.92%</td><td dir="ltr">6.69%</td></tr><tr><th scope="row" dir="ltr">Whisper Large v3 Turbo</th><td dir="ltr">1.6 GB</td><td dir="ltr">18.12%</td><td dir="ltr">4.69%</td></tr><tr><th scope="row" dir="ltr">Qwen3-ASR 0.6B</th><td dir="ltr">1.2 GB</td><td dir="ltr">45.78%</td><td dir="ltr">4.30%</td></tr><tr><th scope="row" dir="ltr">SenseVoice-Small</th><td dir="ltr">470 MB</td><td dir="ltr">—</td><td dir="ltr">7.73%</td></tr></tbody></table></div>
+<p>This table is an excerpt of the TinyASR makers’ FLEURS benchmark (73 languages, 209 benchmarks), not our measurement.</p>
+<h2>Speed and size in practice</h2>
+<p>In our own test, five models on Windows with two CPU threads had RTF values between 0.19 and 0.31 — processing one second of audio took a fraction of a second. TinyASR models are about 30 MB, versus 488 MB for Whisper Small and about 1.6 GB for Whisper Large v3 Turbo.</p>
+<h2>Practical pick</h2>
+<ul><li>Persian, CPU, small footprint: TinyASR fa or en-fa (and Shenava Rizeh for Persian)</li><li>English only, maximum accuracy: the larger Whisper models lead in the makers’ table</li><li>Both languages on an ordinary machine: en-fa is a good starting point</li></ul>
+</section>
+<section><h2>Guides</h2><div class="related"><a href="../../en/benchmarks/">Benchmarks</a><a href="../../en/models/">Models &amp; languages</a><a href="../../en/offline-speech-to-text/">Offline speech to text</a><a href="../../en/tinyasr-desktop/">TinyASR desktop</a></div></section>
+</main>
+<footer><div>This page belongs to the independent <a href="https://github.com/sma-abyar/voltip">sma-abyar/voltip</a> fork of <a href="https://github.com/sunerpy/voltip">Voltip</a>. The TinyASR engine is by <a dir="ltr" href="https://github.com/dkaraush/tinyasr">dkaraush</a> (GPL-3.0), and the Shenava Rizeh models are by Reza2kn.</div><a dir="ltr" href="https://github.com/sma-abyar/voltip/blob/main/LICENSE">AGPL-3.0</a></footer>
+<script type="application/ld+json">[{"@context": "https://schema.org", "@type": "WebPage", "name": "TinyASR vs Whisper: Size, CPU Speed and Persian | Voltip", "url": "https://sma-abyar.github.io/voltip/en/whisper-vs-tinyasr/", "inLanguage": "en", "isPartOf": {"@type": "WebSite", "name": "Voltip with TinyASR", "url": "https://sma-abyar.github.io/voltip/en/"}}, {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Voltip with TinyASR", "item": "https://sma-abyar.github.io/voltip/en/"}, {"@type": "ListItem", "position": 2, "name": "TinyASR vs Whisper", "item": "https://sma-abyar.github.io/voltip/en/whisper-vs-tinyasr/"}]}]</script>
+</body></html>
