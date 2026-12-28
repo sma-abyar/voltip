@@ -1120,10 +1120,19 @@ fn finish_candidate(mut draft: CandidateDraft, all_inputs: &[InputFile], dir: &s
         existing_id: None,
         terms: draft.terms.map(|kind| voltip_core::model_terms::ModelTermsView { kind, accepted: false }),
     };
-    // Source identities dedup before any bytes are fetched. A local path is not stable content:
-    // the person may replace the file at the same path, so local models are matched by the
-    // content key computed after reading/copying their files instead.
-    let identities = draft.files.iter().filter(|f| !f.identity.is_empty() && !f.identity.starts_with("local:")).map(|f| f.identity.clone()).collect();
+    // Source identities dedup before any bytes are fetched, and cover only the candidate's
+    // effective weight files (`is_effective`, as the content key): a dependency attached to
+    // every candidate of a folder (a TinyASR folder's Silero VAD, pushed into `draft.files` by
+    // `attach_vad` above) must not become part of each one's identity, or every sibling
+    // matches every installed model through that one shared file. A local path is not stable
+    // content: the person may replace the file at the same path, so local models are matched
+    // by the content key computed after reading/copying their files instead.
+    let identities = draft
+        .files
+        .iter()
+        .filter(|f| !f.identity.is_empty() && !f.identity.starts_with("local:") && is_effective(draft.engines[0], &f.name))
+        .map(|f| f.identity.clone())
+        .collect();
     ResolvedCandidate {
         public,
         files: resolved_files,
@@ -1717,6 +1726,58 @@ mod tests {
         assert_eq!(c.dependencies[0].size_bytes, 999);
         let cand = &resolved.candidates[0];
         assert!(cand.files.iter().any(|f| matches!(&f.origin, FileOrigin::Http(u) if u.contains(sha) && u.ends_with("/models/fa.tzf.gz"))));
+    }
+
+    /// Regression (2026-12-28, real-user log 10:13–10:21): after installing `fa.tzf.gz` from a
+    /// GitHub models folder, every other candidate in the same folder was marked already
+    /// installed and installing it returned the first model instead. Evidence on disk: the
+    /// installed record's identities were the fa weight's **and** the folder's shared
+    /// `silero_vad.onnx.gz` (attached to every TinyASR candidate as a dependency), so the
+    /// any-overlap dedup matched every sibling on the VAD identity alone. Source identities
+    /// must cover only the candidate's effective weight files — never a dependency.
+    #[tokio::test]
+    async fn regression_sibling_tinyasr_candidates_sharing_a_vad_have_disjoint_identities() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/commits/main"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"sha": sha})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/o/r/git/trees/{sha}")))
+            .and(wiremock::matchers::query_param("recursive", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "truncated": false,
+                "tree": [
+                    {"path": "models/fa.tzf.gz", "type": "blob", "size": 1234, "sha": "aaaa"},
+                    {"path": "models/en-fa.tzf.gz", "type": "blob", "size": 2345, "sha": "dddd"},
+                    {"path": "models/silero_vad.onnx.gz", "type": "blob", "size": 999, "sha": "bbbb"}
+                ]
+            })))
+            .mount(&server)
+            .await;
+        let base = server.uri();
+        let hosts = RemoteHosts::from_base(&base).unwrap();
+        let source = format!("{base}/o/r/tree/main/models");
+        let client = reqwest::Client::new();
+        let resolved = resolve(&client, &hosts, &source, None, &CancelToken::new()).await.unwrap();
+        assert_eq!(resolved.candidates.len(), 2);
+        let fa = resolved.candidates.iter().find(|c| c.public.name == "TinyASR fa").unwrap();
+        let en_fa = resolved.candidates.iter().find(|c| c.public.name == "TinyASR en-fa").unwrap();
+        // The shared VAD is still each candidate's dependency…
+        assert_eq!(fa.public.dependencies.len(), 1);
+        assert_eq!(en_fa.public.dependencies.len(), 1);
+        // …but it is not part of either candidate's source identity, so the siblings cannot
+        // dedup against each other (or against a model installed from this folder) through it.
+        assert_eq!(fa.identities.len(), 1, "{:?}", fa.identities);
+        assert_eq!(en_fa.identities.len(), 1, "{:?}", en_fa.identities);
+        assert!(fa.identities[0].contains("fa.tzf.gz") && !fa.identities[0].contains("en-fa"), "{:?}", fa.identities);
+        assert!(en_fa.identities[0].contains("en-fa.tzf.gz"), "{:?}", en_fa.identities);
+        assert!(fa.identities.iter().all(|id| !id.contains("silero")), "{:?}", fa.identities);
+        assert!(en_fa.identities.iter().all(|id| !id.contains("silero")), "{:?}", en_fa.identities);
     }
 
     #[tokio::test]

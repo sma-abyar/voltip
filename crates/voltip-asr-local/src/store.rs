@@ -379,6 +379,14 @@ impl std::fmt::Debug for ModelStore {
     }
 }
 
+/// Whether a candidate is the model `record` holds, by source identity: **every** identity the
+/// candidate carries must be among the record's. Any-overlap matched every sibling of a folder
+/// through the one dependency file they all share (a TinyASR folder's Silero VAD, recorded next
+/// to the first model's own weight identity), marking them all already installed.
+fn identities_match(record: &[String], candidate: &[String]) -> bool {
+    !candidate.is_empty() && candidate.iter().all(|id| record.contains(id))
+}
+
 impl ModelStore {
     /// The real catalogue and the documented sources under `root` (`<app data dir>/models`).
     pub fn new(root: impl Into<ModelsRoot>) -> Self {
@@ -1063,7 +1071,7 @@ impl ModelStore {
     }
 
     /// Find an installed model with the same effective content (by `content_key`) or the same
-    /// source identity (the same file at the same revision/path).
+    /// source identities (the same files at the same revision/path).
     fn find_existing(&self, content_key: Option<&str>, identities: &[String]) -> Option<Model> {
         let root = self.root.get();
         let mut models: Vec<Model> = self
@@ -1087,7 +1095,7 @@ impl ModelStore {
                     return Some(model);
                 }
             }
-            if !identities.is_empty() && record.as_ref().is_some_and(|record| record.origin.identities.iter().any(|id| identities.contains(id))) {
+            if record.as_ref().is_some_and(|record| identities_match(&record.origin.identities, identities)) {
                 return Some(model);
             }
         }
@@ -1778,6 +1786,20 @@ fn redact(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression (2026-12-28): a record written before the identity fix holds the shared VAD
+    /// identity next to its own weight's, and an any-overlap match then marks every sibling
+    /// candidate of the same folder as already installed. A candidate matches a record only
+    /// when **all** of its (effective-file) identities are the record's.
+    #[test]
+    fn regression_identity_match_needs_every_candidate_identity() {
+        let record = vec!["github:o/r@sha:models/fa.tzf.gz:aaaa".to_owned(), "github:o/r@sha:models/silero_vad.onnx.gz:bbbb".to_owned()];
+        assert!(identities_match(&record, &["github:o/r@sha:models/fa.tzf.gz:aaaa".to_owned()]), "its own weight");
+        assert!(identities_match(&record, &record.clone()), "an old record's full set still matches itself");
+        assert!(!identities_match(&record, &["github:o/r@sha:models/en-fa.tzf.gz:dddd".to_owned()]), "a sibling sharing only the VAD");
+        assert!(!identities_match(&record, &[]), "no identities, no match");
+        assert!(!identities_match(&[], &["github:o/r@sha:models/fa.tzf.gz:aaaa".to_owned()]), "a catalogue model has no record identities");
+    }
 
     #[test]
     fn sources_build_the_documented_urls_in_order() {
