@@ -1,8 +1,18 @@
+# 在 Voltip 中使用 TinyASR
+
+[Voltip](https://github.com/sunerpy/voltip) 由 **sunerpy 和项目贡献者**开发。录音、快捷键和文本输入均来自原项目。本桌面端分支接入了 [dkaraush 的 TinyASR](https://github.com/dkaraush/tinyasr)，支持从链接或本地文件添加兼容的语音模型。
+
+[原版 Voltip](https://github.com/sunerpy/voltip/releases) · [带 TinyASR 的桌面版](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82) · [语言与测试结果](https://sma-abyar.github.io/voltip/en/#benchmarks) · [English](../../README.md) · [فارسی](./README.fa.md)
+
+识别语言取决于所选模型。除了波斯语和英语的 `en-fa`，还可以从 [TinyASR 模型库](https://github.com/dkaraush/tinyasr/tree/70ba462fabf7683f1da0252f8223a94396aca4f6/models) 选择阿拉伯语 `ar`、法语和德语 `fr-de` 等模型。在「语音模型」中添加 `.tzf` 或 `.tzf.gz` 文件，检查依赖项后安装并选用。我们没有逐一验证所有模型。下方徽章和官方安装链接属于原项目。
+
+---
+
 <div align="center">
 
 <img src="../../apps/desktop/src-tauri/icons/128x128.png" alt="Voltip" width="96" />
 
-# Voltip
+## Voltip
 
 ### 按一下说话，再按一下，文字写入光标处。
 
@@ -19,7 +29,7 @@
 
 ---
 
-Voltip 是 Windows、Linux、macOS 和 Android 上的语音输入工具。在电脑上，按一下开始录音，再按一下结束，由云端或本机模型识别，可选用 LLM 润色，再粘贴到当前有焦点的应用里，也可以翻译说的话。选用流式 TinyASR 模型（波斯语和英语）时，文字会在说话时实时出现，并在本机 CPU 上离线识别。AI 助手可以回答问题，或按你说的修改选中的文字。Android 应用可以单独使用，也可以当电脑的麦克风和键盘；iOS 版计划在后续发布。
+Voltip 是 Windows、Linux、macOS 和 Android 上的语音输入工具。在电脑上，按一下开始录音，再按一下结束，由云端或本机模型识别，可选用 LLM 润色，再粘贴到当前有焦点的应用里，也可以翻译说的话。选用流式 TinyASR en-fa 模型（波斯语和英语）时，文字会在说话时实时出现，并在本机 CPU 上离线识别。AI 助手可以回答问题，或按你说的修改选中的文字。Android 应用可以单独使用，也可以当电脑的麦克风和键盘；iOS 版计划在后续发布。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../site/public/screens/home-zh-dark.webp">
@@ -36,7 +46,7 @@ https://github.com/user-attachments/assets/e5262be3-e140-43eb-bfc1-edf38dc53fff
 
 - 任意应用中只用一个键：新安装默认是右 Alt，Mac 上是右 Option（`Ctrl+Alt+Space` 同样可用）。按一下开始，再按一下结束，也可以改为按住说话；按键可以换成其他单键、鼠标侧键或组合键。录音时屏幕上的悬浮胶囊显示输入强度、实时文字和结果。详见[快捷键与录音方式](https://voltip.firlab.app/zh/dictation/shortcuts)。
 - 翻译与 AI 助手：按住听写按键再按右 Shift，说的话译成另一种语言，只写入译文；再按 `/`（听写按键是右 Ctrl 时按空格）则使用 AI 助手，回答显示在悬浮窗中（Linux 上用 `Ctrl+Alt+Y` 和 `Ctrl+Alt+Q`）。先选中一段文字，对 AI 助手说「改得正式一点」，改写结果直接替换选区；也可以就这段文字提问。选中的文字不说话也能翻译：按住听写按键再按句号（Linux 上用 `Ctrl+Alt+U`），译文显示在悬浮窗中，再按一次替换原文。详见[三种说话方式](https://voltip.firlab.app/zh/dictation/shortcuts#三种说话方式)。
-- 识别可以走云端服务商，也可以在本机跑。云端：OpenAI、Groq、xAI Grok、Mistral AI、硅基流动、阿里云百炼、火山引擎豆包语音、腾讯云、讯飞、百度智能云、阶跃星辰、智谱 GLM、小米 MiMo，或任意 OpenAI 兼容接口，其中阿里云百炼、豆包语音、腾讯云、讯飞、百度和阶跃星辰还能边说边识别。本机：TinyASR（32 MB 流式模型，波斯语和英语）和 Shenava Rizeh 在 CPU 上运行，Qwen3-ASR 0.6B / 1.7B 和 Google 用于英文医学口述的 MedASR（transcribe.cpp），SenseVoice、Paraformer（sherpa-onnx）。Qwen3-ASR 有 GPU 时在 GPU 上跑（Windows 和 Linux 用 Vulkan，在 NVIDIA 显卡上实测过；macOS 用 Metal），没有 GPU 时用 CPU。MedASR 要先同意 Google 的 HAI-DEF 使用条款才能下载，只用于你自己的听写。兼容的模型也可以在「语音模型」中从链接或本机文件添加。
+- 识别可以走云端服务商，也可以在本机跑。云端：OpenAI、Groq、xAI Grok、Mistral AI、硅基流动、阿里云百炼、火山引擎豆包语音、腾讯云、讯飞、百度智能云、阶跃星辰、智谱 GLM、小米 MiMo，或任意 OpenAI 兼容接口，其中阿里云百炼、豆包语音、腾讯云、讯飞、百度和阶跃星辰还能边说边识别。本机：TinyASR en-fa（32 MB 流式模型，波斯语和英语）和 Shenava Rizeh 在 CPU 上运行，Qwen3-ASR 0.6B / 1.7B 和 Google 用于英文医学口述的 MedASR（transcribe.cpp），SenseVoice、Paraformer（sherpa-onnx）。Qwen3-ASR 有 GPU 时在 GPU 上跑（Windows 和 Linux 用 Vulkan，在 NVIDIA 显卡上实测过；macOS 用 Metal），没有 GPU 时用 CPU。MedASR 要先同意 Google 的 HAI-DEF 使用条款才能下载，只用于你自己的听写。兼容的模型也可以在「语音模型」中从链接或本机文件添加。
 - 边说边出字：选中的 TinyASR 模型自己离线流式输出，流式 Zipformer 模型预览中文和英文，实时云端模型和内置服务也显示实时文字；输出方式可以是整段输出、流式定稿或逐句实时插入。
 - 可选的 LLM 润色（2027 年 1 月 15 日之前可用内置服务，也可以用你自己的 AI 服务：OpenAI、Groq、Google AI Studio、xAI Grok、Mistral AI、硅基流动、阿里云百炼、DeepSeek、Kimi、智谱 GLM、火山方舟、腾讯混元、小米 MiMo、OpenRouter、本机的 Ollama，或任意 OpenAI 兼容接口）；个人词典专门纠正识别器总听错的词；字面和正则两种替换规则；中文统一成简体或繁体。
 - 场景：开始录音时哪个应用在前台，就按它决定这一次的润色风格、输出方式、语言和给 AI 的补充要求。
@@ -45,6 +55,8 @@ https://github.com/user-attachments/assets/e5262be3-e140-43eb-bfc1-edf38dc53fff
 - 手机单独使用：没有电脑在线时，手机自己识别，用手机上选择的 AI 服务润色，并把文字复制到剪贴板。手机有自己的语音和 AI 服务商、预设、词典、规则、场景和历史记录，除本地模型外功能齐全。已配对电脑的历史记录和设置会同步到手机供查看，手机单独识别的记录会把副本上传到电脑。
 
 ## 安装
+
+> 以下命令安装原版 Voltip。要使用本分支的 TinyASR 集成，请下载[分支安装包](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82)。
 
 ### 一行命令安装
 
@@ -104,7 +116,7 @@ gh attestation verify Voltip_0.0.4_amd64.deb --repo sunerpy/voltip \
 
 从 2027 年 1 月 15 日起，AI 润色、翻译和 AI 助手需要你自己的 AI 服务，文字只发送给你选择的服务。推荐使用 Groq：用 GitHub 账号注册，申请一个免费的 API 密钥，填到侧栏「AI 与模型」的「润色与问答模型」页的 Groq 中，约 3 分钟完成，图文步骤见[免费使用 Groq 进行 AI 润色](https://voltip.firlab.app/zh/recognition/groq)。
 
-想完全在本机识别，打开侧栏的「AI 与模型」，在「语音模型」页选「本机」，下载一个模型：推荐 Qwen3-ASR 0.6B（690 MB），最轻的是 SenseVoice-small（240 MB），TinyASR（32 MB，波斯语和英语）在 CPU 上实时流式识别。下载完之后，音频不再离开这台电脑。
+想完全在本机识别，打开侧栏的「AI 与模型」，在「语音模型」页选「本机」，下载一个模型：推荐 Qwen3-ASR 0.6B（690 MB），也可选择 SenseVoice-small（240 MB），TinyASR en-fa（32 MB，波斯语和英语）在 CPU 上实时流式识别。下载完之后，音频不再离开这台电脑。
 
 程序还带一套无界面的命令行，适合脚本和服务器：
 
