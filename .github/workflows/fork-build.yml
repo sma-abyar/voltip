@@ -242,7 +242,7 @@ jobs:
           name: fork-windows-x64-${{ steps.source.outputs.short }}
           path: dist/windows-x64
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   linux-x64:
     needs: resolve
@@ -369,7 +369,7 @@ jobs:
           name: fork-linux-x64-${{ steps.source.outputs.short }}
           path: dist/linux-x64
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   macos-arm64:
     needs: resolve
@@ -502,7 +502,7 @@ jobs:
           name: fork-macos-arm64-${{ steps.source.outputs.short }}
           path: dist/macos-arm64
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   publish-release:
     name: publish · GitHub Release assets
