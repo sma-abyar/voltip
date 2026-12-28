@@ -1415,6 +1415,7 @@ XGrabKey 覆盖面 `SessionKind::x11_grab()`：X11 全局有效；XWayland 仅�
 - **链式回落**（`linux::classify`）：没能启动（不在 PATH、起不来、探测后连接消失）→ 跳过；组合键工具非零退出 → 交给下一个（缺协议、没有 `ydotoold`、没有 uinput 权限，都发生在发键之前）；打字工具失败或任何工具超时 → 停止（可能已送出部分输入，换工具会重复）。远程桌面门户不可用 → 跳过；未获准或键盘建不起来 → 停止，文字留在剪贴板（后面的 enigo x11rb 经 Xwayland 只会再问同一个门户）；按键途中键盘断开 → 停止（§14.9）。
 - **enigo 单连接**：enigo 同时编译 x11rb 与 wayland 时会同时打开两条连接、每个键发两遍，XWayland 会话里就是粘贴两次。`EnigoBackend::{X11, Wayland}` 每次只开一条；`Native` 在 Linux 上按 `DISPLAY` 二选一。
 - **macOS**（同批接入 §15.2）：`v` 以虚拟键码发送（`voltip_platform::macos::cmd_v_keycode`，默认 9），按住 100 ms 后释放，因为 `Key::Unicode('v')` 在没有 `v` 键的布局下会变成 Cmd+A。`ShiftInsert` 在 macOS 上按 Cmd+V。enigo 设 `open_prompt_to_get_permissions = false`，授权框只由引导页的「请求授权」按钮弹出。
+- **Windows**：`v` 以虚拟键码 `VK_V`（0x56）发送，不走布局查找的 `Key::Unicode('v')`：波斯语等非拉丁布局下 `VkKeyScanExW('v')` 找不到虚拟键，enigo 改以 Unicode 文本输入，Qt 控件（如 Telegram）不把它当作 Ctrl+V，粘贴丢失而插入检查读回 `not_written`。复制键同理（`VK_C`；默认 Ctrl+Insert 本无此问题）。
 
 ### 14.3 粘贴时序与剪贴板会话（`injector.rs`、`os_clip.rs`，2026-10-29）
 

@@ -213,6 +213,11 @@ pub enum StepKey {
     Code(u16),
 }
 
+/// `VK_V`: the `v` key by position, whatever the layout in force.
+pub const WINDOWS_VK_V: u16 = 0x56;
+/// `VK_C`: the `c` key by position, whatever the layout in force.
+pub const WINDOWS_VK_C: u16 = 0x43;
+
 /// One event of a synthesised chord.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyStep {
@@ -228,7 +233,11 @@ pub enum KeyStep {
 
 /// The events enigo sends for `chord` on `os` ([`std::env::consts::OS`]).
 ///
-/// * Windows / Linux: modifiers down in order, the key clicked, modifiers up in reverse.
+/// * Windows: modifiers down in order, `v` clicked as [`WINDOWS_VK_V`] — never as
+///   `Key::Unicode('v')`, whose `VkKeyScanExW` lookup finds no virtual key on a non-Latin layout
+///   (Persian, Russian): enigo then sends Unicode text, which Qt widgets do not read as Ctrl+V
+///   and the paste is lost (the insert check reads `not_written`). Linux clicks the character:
+///   enigo's keysym does not depend on the layout.
 /// * macOS: the `v` goes out as the virtual keycode `mac_v_keycode`
 ///   (`voltip_platform::macos::cmd_v_keycode`), never as `Key::Unicode('v')` — enigo's layout
 ///   lookup answers keycode 0 (`kVK_ANSI_A`) when no key of the current layout types `v` (Russian
@@ -239,6 +248,7 @@ pub fn chord_steps(chord: Chord, os: &str, mac_v_keycode: u16) -> Vec<KeyStep> {
     let modifiers = chord.modifiers();
     let mut steps: Vec<KeyStep> = modifiers.iter().map(|m| KeyStep::Press(StepKey::Modifier(*m))).collect();
     match (os, chord.key) {
+        ("windows", Key::Char('v')) => steps.push(KeyStep::Click(StepKey::Code(WINDOWS_VK_V))),
         ("macos", Key::Char('v')) => {
             let v = StepKey::Code(mac_v_keycode);
             steps.push(KeyStep::Press(v));
@@ -289,6 +299,7 @@ pub fn copy_steps(chord: Chord, os: &str, mac_c_keycode: u16, held: &[Modifier])
         }
     }
     match (os, chord.key) {
+        ("windows", Key::Char('c')) => steps.push(KeyStep::Click(StepKey::Code(WINDOWS_VK_C))),
         ("macos", Key::Char('c')) => {
             let c = StepKey::Code(mac_c_keycode);
             steps.push(KeyStep::Press(c));
@@ -596,7 +607,7 @@ mod tests {
         let hold = Hold(Duration::from_millis(100));
         let cases: Vec<(&str, crate::PasteMethod, u16, Vec<KeyStep>)> = vec![
             ("linux", CtrlV, 9, vec![Press(ctrl), Click(Char('v')), Release(ctrl)]),
-            ("windows", CtrlV, 9, vec![Press(ctrl), Click(Char('v')), Release(ctrl)]),
+            ("windows", CtrlV, 9, vec![Press(ctrl), Click(Code(WINDOWS_VK_V)), Release(ctrl)]),
             ("linux", CtrlShiftV, 9, vec![Press(ctrl), Press(shift), Click(Char('v')), Release(shift), Release(ctrl)]),
             ("linux", ShiftInsert, 9, vec![Press(shift), Click(Insert), Release(shift)]),
             ("windows", ShiftInsert, 9, vec![Press(shift), Click(Insert), Release(shift)]),
@@ -621,6 +632,37 @@ mod tests {
         assert_eq!(keys.mac_v_keycode(), 9);
         assert_eq!(keys.with_mac_v_keycode(47).mac_v_keycode(), 47);
         assert_eq!(keys.with_mac_v_keycode(47).backend(), EnigoBackend::Native);
+    }
+
+    /// Regression (2026-12-28, real-user log 10:09:05–10:09:38, sessions 5–7, app=telegram):
+    /// every auto-paste logged enigo's "Unable to enter the key as a virtual key. Falling back to
+    /// entering it as text." and the insert check then read `not_written` — the Ctrl+V never
+    /// landed in Telegram until the result card's Paste was pressed by hand. On a non-Latin
+    /// layout (Persian here) enigo's `VkKeyScanExW('v')` finds no virtual key, so `Char('v')`
+    /// goes out as KEYEVENTF_UNICODE text, which Qt widgets do not read as Ctrl+V. Windows must
+    /// send the virtual key `VK_V` itself, as macOS already sends its keycode (the Russian-layout
+    /// regression above); Linux keeps the character (enigo's keysym is layout-independent).
+    #[test]
+    fn regression_windows_paste_chord_sends_vk_v_not_the_unicode_char() {
+        use crate::PasteMethod::{CtrlShiftV, CtrlV, ShiftInsert};
+        use KeyStep::{Click, Release};
+        let ctrl = StepKey::Modifier(Modifier::Control);
+        let shift = StepKey::Modifier(Modifier::Shift);
+        assert_eq!(chord_steps(CtrlV.chord_for("windows"), "windows", 9), vec![KeyStep::Press(ctrl), Click(StepKey::Code(WINDOWS_VK_V)), Release(ctrl)]);
+        assert_eq!(
+            chord_steps(CtrlShiftV.chord_for("windows"), "windows", 9),
+            vec![KeyStep::Press(ctrl), KeyStep::Press(shift), Click(StepKey::Code(WINDOWS_VK_V)), Release(shift), Release(ctrl)]
+        );
+        // Shift+Insert has no character to mistranslate, on any layout.
+        assert_eq!(chord_steps(ShiftInsert.chord_for("windows"), "windows", 9), vec![KeyStep::Press(shift), Click(StepKey::Insert), Release(shift)]);
+        // The copy chord's character key on Windows is VK_C for the same reason (its default
+        // Ctrl+Insert needs no key at all).
+        let copy = Chord { key: Key::Char('c'), ..crate::copy_chord_for("windows") };
+        assert_eq!(copy_steps(copy, "windows", 8, &[]), vec![KeyStep::Press(ctrl), Click(StepKey::Code(WINDOWS_VK_C)), Release(ctrl)]);
+        // Linux is untouched: the character step is its keysym.
+        assert!(chord_steps(CtrlV.chord_for("linux"), "linux", 9).contains(&Click(StepKey::Char('v'))));
+        assert_eq!(WINDOWS_VK_V, 0x56);
+        assert_eq!(WINDOWS_VK_C, 0x43);
     }
 
     /// docs/dictation.md §19: the copy chord per platform. Windows / Linux press the chord's Ctrl
