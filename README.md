@@ -1,8 +1,53 @@
+# TinyASR support for Voltip
+
+[Voltip](https://github.com/sunerpy/voltip) is a dictation app by **sunerpy and the Voltip contributors**. They built the recording, shortcuts and text insertion you use when you dictate. This desktop fork connects [dkaraush’s TinyASR](https://github.com/dkaraush/tinyasr) to that workflow and lets you add compatible speech models from a link or a local file.
+
+[Original Voltip releases](https://github.com/sunerpy/voltip/releases) · [Desktop builds with TinyASR](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82) · [Languages and benchmarks](https://sma-abyar.github.io/voltip/en/#benchmarks) · [فارسی](./docs/readme/README.fa.md) · [简体中文](./docs/readme/README.zh-CN.md)
+
+## Choosing a speech model
+
+Voltip already supports several local engines, including Qwen3-ASR, SenseVoice and Paraformer. TinyASR adds CPU dictation with live previews. The languages you can dictate depend on the weights you load.
+
+| If you dictate in | Look for | Where to find it |
+| --- | --- | --- |
+| Persian and English | `en-fa` | Speech models → TinyASR Persian / English |
+| Persian | Shenava Rizeh [1.5](https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.5) or [1.6](https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6) | Speech models |
+| Arabic | `ar.tzf.gz` | [TinyASR files](https://github.com/dkaraush/tinyasr/tree/70ba462fabf7683f1da0252f8223a94396aca4f6/models) |
+| French and German | `fr-de.tzf.gz` | [TinyASR files](https://github.com/dkaraush/tinyasr/tree/70ba462fabf7683f1da0252f8223a94396aca4f6/models) |
+| Turkish and Azerbaijani | `tr-az.tzf.gz` | [TinyASR files](https://github.com/dkaraush/tinyasr/tree/70ba462fabf7683f1da0252f8223a94396aca4f6/models) |
+
+These are examples from the model authors. We haven't tested every file in Voltip. See the [full table](https://sma-abyar.github.io/voltip/en/#benchmarks) for language variants, file sizes and the authors’ error rates.
+
+## Trying the integration
+
+1. Download the [fork build](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82) for Windows x64, Linux x64 or Apple silicon. These packages are unsigned or ad hoc signed. Compare your download with `SHA256SUMS.txt` from the same release. The source for that build is included there. The default branch may be newer.
+2. Open **Speech models**. Install a listed model, or choose **Add a model** and paste a GitHub or Hugging Face file link or the path to a local `.tzf` or `.tzf.gz` file.
+3. Choose **Check** and review the files and terms. TinyASR uses [Silero VAD](https://github.com/snakers4/silero-vad) to detect pauses. Select the model after installation. If an import fails, check the file format and the companion VAD file.
+4. For offline use, turn off cloud polish and cloud fallbacks. Click in a text field and use the shortcut shown in Voltip. Try a sentence containing names or technical terms you often type.
+
+## A small Windows comparison
+
+We ran file transcription on the same six Persian and three US English FLEURS clips using two CPU threads in a development build. Word error rate (WER) and character error rate (CER) are lower when the transcript is closer to the reference.
+
+| Model | Persian WER | Persian CER | English WER | English CER |
+| --- | ---: | ---: | ---: | ---: |
+| TinyASR en-fa | 7.69% | 1.28% | 8.22% | 3.72% |
+| Shenava Rizeh 1.5 | 4.90% | 0.92% | 9.59% | 4.02% |
+| Shenava Rizeh 1.6 | 5.59% | 1.47% | 8.22% | 3.41% |
+| TinyASR fa | 4.20% | 0.73% | 19.18% | 10.84% |
+| Lombalo | 6.29% | 2.02% | 9.59% | 4.02% |
+
+The `fa` model made the fewest word errors on these Persian clips and the most on the English clips. Nine recordings are too few to predict how a model will handle your voice. These figures describe file transcription only. [Scoring method and counts](https://sma-abyar.github.io/voltip/en/#local)
+
+Voltip is distributed under the [AGPL](./LICENSE). TinyASR has its [own GPL license](https://github.com/dkaraush/tinyasr/blob/70ba462fabf7683f1da0252f8223a94396aca4f6/LICENSE). Check each model card for its terms. The general Voltip guide follows. The badges, video and official installation links refer to the upstream project.
+
+---
+
 <div align="center">
 
 <img src="./apps/desktop/src-tauri/icons/128x128.png" alt="Voltip" width="96" />
 
-# Voltip
+## Voltip
 
 ### Press a key, speak, press it again: the text lands at your cursor.
 
@@ -57,7 +102,7 @@ https://github.com/user-attachments/assets/858ba275-ef2b-4864-ad8c-f189f354d6a9
   SiliconFlow, Alibaba Cloud Model Studio, Volcengine Doubao Speech, Tencent Cloud, iFlytek, Baidu
   AI Cloud, StepFun, Zhipu GLM, Xiaomi MiMo, or any OpenAI-compatible endpoint; Model Studio, Doubao
   Speech, Tencent Cloud, iFlytek, Baidu and StepFun can also recognise while you speak. On-device:
-  TinyASR (32 MB streaming, Persian and English) and Shenava Rizeh on the CPU, Qwen3-ASR
+  TinyASR en-fa (32 MB streaming, Persian and English) and Shenava Rizeh on the CPU, Qwen3-ASR
   0.6B / 1.7B and Google's MedASR for English medical dictation through transcribe.cpp,
   SenseVoice and Paraformer through sherpa-onnx. Qwen3-ASR runs on the GPU when there is one (Vulkan
   on Windows and Linux, measured on NVIDIA cards; Metal on macOS) and on the CPU otherwise. MedASR
@@ -89,6 +134,8 @@ https://github.com/user-attachments/assets/858ba275-ef2b-4864-ad8c-f189f354d6a9
   on its own goes to the computer as a copy.
 
 ## Install
+
+> The commands below install upstream Voltip. For this integration, use the [TinyASR fork builds](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82).
 
 ### One line
 
@@ -187,7 +234,7 @@ for the steps with screenshots.
 
 For on-device recognition, open AI and models in the sidebar, choose This computer on the
 Speech models page and download a model: Qwen3-ASR 0.6B (690 MB) is the recommended one,
-SenseVoice-small (240 MB) the lightest, and TinyASR (32 MB, Persian and English) streams live on
+SenseVoice-small (240 MB) is another option, and TinyASR en-fa (32 MB, Persian and English) streams live on
 the CPU. After that no audio leaves the machine.
 
 The binary also has a headless command line, handy for scripts and servers:
