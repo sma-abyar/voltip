@@ -1,16 +1,16 @@
-// 设置 › 悬浮球 (docs/dictation.md §20.12; Penpot 「用量与额度」 boards 18a/18b): a talk button over
-// other apps whose result goes onto the clipboard. Until the microphone, 显示在其他应用上层 and the
-// notification are granted, the page lists them with the way to each; then how to talk (and how to
-// tuck the bubble into the edge), 手势粘贴 (behind a disclosure the user agrees to, with the way to
-// its accessibility service), 空闲时自动收起, whether the take is polished (the same switch as 说话
-// and AI 模型), whether the result shows beside the bubble and whether 不复制 shows with it. The page
-// reads the state again whenever it comes back into view: a permission or the accessibility
-// service is granted in the system's settings, outside the app.
+// 设置 › 连接 › 悬浮球 (docs/dictation.md §20.12): a talk button over other apps whose result goes
+// onto the clipboard. Until the microphone, 显示在其他应用上层 and the notification are granted, the
+// page lists them with the way to each; then how to talk (and how to tuck the bubble into the edge),
+// 自动粘贴 (behind a disclosure the user agrees to, with the way to its accessibility service),
+// 空闲时自动收起, whether the take is polished (the switch of 设置 › AI 与模型, for the whole phone),
+// whether the result shows beside the bubble and whether 不复制 shows with it. The page reads the
+// state again whenever it comes back into view: a permission or the accessibility service is granted
+// in the system's settings, outside the app.
 import { useFocusEffect } from "@react-navigation/native";
 import { usageInline } from "@voltip/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { AppState, StyleSheet, View } from "react-native";
-import { Icon, Text } from "react-native-paper";
+import { Text } from "react-native-paper";
 
 import { useBackend, useUiState } from "../backend/BackendProvider";
 import {
@@ -25,37 +25,56 @@ import {
   useBubble,
 } from "../backend/bubble";
 import { useI18n } from "../backend/i18n";
+import { ConfigurePolish, PolishGap } from "../features/PolishSetup";
 import { useBuiltinInUse, useServiceUsage, useUsageNow } from "../features/Usage";
 import { useShell } from "../shell";
 import { Button } from "../ui/Button";
-import {
-  Hint,
-  Lede,
-  Page,
-  Rows,
-  Section,
-  Segmented,
-  SwitchRow,
-  rgba,
-  useAppTheme,
-} from "../ui/kit";
+import { IconTile } from "../ui/IconTile";
+import { Hint, Lede, Page, Rows, Section, Segmented, SwitchRow, useAppTheme } from "../ui/kit";
 
 /** The bubble's state, read again whenever the page comes into view or the app to the front. */
-function useBubbleStatus(control: BubbleControl): [BubbleStatus | undefined, () => void] {
+function useBubbleStatus(control: BubbleControl) {
   const [status, setStatus] = useState<BubbleStatus | undefined>(undefined);
+  const latest = useRef(0);
+  const latestSave = useRef(0);
   const read = useCallback(() => {
-    control.status().then(setStatus, () => undefined);
+    const request = ++latest.current;
+    control.status().then(
+      (snapshot) => {
+        if (request === latest.current) setStatus(snapshot);
+      },
+      () => undefined,
+    );
   }, [control]);
-  useFocusEffect(read);
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (next) => {
-      if (next === "active") read();
-    });
-    return () => {
-      subscription.remove();
-    };
-  }, [read]);
-  return [status, read];
+  useFocusEffect(
+    useCallback(() => {
+      const changed = control.onChange(read);
+      const foreground = AppState.addEventListener("change", (next) => {
+        if (next === "active") read();
+      });
+      read();
+      return () => {
+        ++latest.current;
+        ++latestSave.current;
+        changed.remove();
+        foreground.remove();
+      };
+    }, [control, read]),
+  );
+  const configure = async (config: BubbleConfig) => {
+    const save = ++latestSave.current;
+    const stopping = config.enabled === false;
+    if (stopping) ++latest.current;
+    const next = await control.configure(config);
+    if (stopping && save === latestSave.current) {
+      // Even when the follow-up read fails, acknowledge only the stop.
+      setStatus(
+        (previous) => previous && { ...previous, enabled: next.enabled, running: next.running },
+      );
+    }
+    return next;
+  };
+  return { status, read, configure };
 }
 
 type PermissionId = "microphone" | "overlay" | "notifications";
@@ -80,19 +99,7 @@ function PermissionRow({
   const { t } = useI18n();
   return (
     <View style={styles.permission} testID={`bubble-permission-${id}`}>
-      <View
-        style={[
-          styles.permissionIcon,
-          {
-            backgroundColor: granted ? theme.voltip.okSoft : rgba(theme.colors.primary, 0.1),
-          },
-        ]}>
-        <Icon
-          source={granted ? "check" : PERMISSION_ICON[id]}
-          size={18}
-          color={granted ? theme.voltip.okText : theme.colors.primary}
-        />
-      </View>
+      <IconTile icon={granted ? "check" : PERMISSION_ICON[id]} hue={granted ? "ok" : "accent"} />
       <View style={{ flex: 1, gap: 2 }}>
         <Text variant="titleSmall">{t(`mobile.bubble.${id}`)}</Text>
         <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
@@ -124,42 +131,61 @@ function BubblePage({ control }: { control: BubbleControl }) {
   const { backend } = useBackend();
   const shell = useShell();
   const { settings } = useUiState();
-  const [status, read] = useBubbleStatus(control);
+  const { status, read, configure } = useBubbleStatus(control);
   const usage = useServiceUsage("asr");
   const builtin = useBuiltinInUse("asr");
   const now = useUsageNow();
   if (status === undefined) return <Page testID="phone-bubble">{null}</Page>;
   const done = grantedCount(status.permissions);
   const ready = done === 3;
-  const save = (change: Partial<Omit<BubbleConfig, "strings">>) => {
-    return control
-      .configure({
-        enabled: status.enabled,
-        mode: status.mode,
-        showResult: status.showResult,
-        showDiscard: status.showDiscard,
-        pasteEnabled: status.pasteEnabled,
-        autoStowSeconds: status.autoStowSeconds,
-        ...change,
-        strings: bubbleStrings(t),
-      })
-      .then(
-        (next) => {
-          if (change.enabled === true && !next.running) {
-            shell.toast(t("mobile.bubble.notStarted"), "danger");
-          }
-          read();
-          return true;
-        },
-        (e: unknown) => {
-          shell.toast(
-            t("mobile.bubble.failed", { message: e instanceof Error ? e.message : String(e) }),
-            "danger",
-          );
-          read();
-          return false;
-        },
-      );
+  const save = (change: Omit<BubbleConfig, "strings">) => {
+    return configure({ ...change, strings: bubbleStrings(t) }).then(
+      (next) => {
+        if (change.enabled === true && !next.running) {
+          shell.toast(t("mobile.bubble.notStarted"), "danger");
+        }
+        read();
+        return next;
+      },
+      (e: unknown) => {
+        shell.toast(
+          t("mobile.bubble.failed", { message: e instanceof Error ? e.message : String(e) }),
+          "danger",
+        );
+        read();
+        return undefined;
+      },
+    );
+  };
+  const enablePaste = (change: { pasteEnabled: true } | { directPasteEnabled: true }) => {
+    const saveAndOpen = (options: typeof change & { acceptPasteDisclosure?: true }) => {
+      void save(options).then((next) => {
+        if (next === undefined) return;
+        const enabled = "pasteEnabled" in change ? next.pasteEnabled : next.directPasteEnabled;
+        if (!enabled) {
+          // A fast tap turning off the last mode may already have revoked shared consent.
+          if (!options.acceptPasteDisclosure && !next.pasteDisclosureAccepted) disclose();
+          return;
+        }
+        if (!next.accessibilityEnabled) control.openAccessibilitySettings().catch(() => undefined);
+      });
+    };
+    const disclose = () => {
+      shell.confirm({
+        title: t("mobile.bubble.pasteDisclosureTitle"),
+        body: t("mobile.bubble.pasteDisclosure", { service: status.accessibilityLabel }),
+        confirmLabel: t("mobile.bubble.pasteAgree"),
+        cancelLabel: t("mobile.bubble.pasteDecline"),
+        tone: "primary",
+        onConfirm: () => saveAndOpen({ ...change, acceptPasteDisclosure: true }),
+      });
+    };
+    // An old swipe setting covers only the gesture. The new disclosure covers both modes.
+    if (status.pasteDisclosureAccepted && (status.pasteEnabled || status.directPasteEnabled)) {
+      saveAndOpen(change);
+    } else {
+      disclose();
+    }
   };
   const grant = (id: PermissionId) => () => {
     const ask =
@@ -175,6 +201,8 @@ function BubblePage({ control }: { control: BubbleControl }) {
       <Lede>{t("mobile.bubble.lede")}</Lede>
       <Section>
         <SwitchRow
+          icon="gesture-tap-button"
+          hue="talk"
           title={t("mobile.bubble.show")}
           description={status.running ? t("mobile.bubble.on") : t("mobile.bubble.needs")}
           value={status.running}
@@ -241,32 +269,34 @@ function BubblePage({ control }: { control: BubbleControl }) {
                 description={t("mobile.bubble.pasteEnabledBody")}
                 value={status.pasteEnabled}
                 onValueChange={(enabled) => {
-                  if (!enabled) {
-                    void save({ pasteEnabled: false });
-                    return;
-                  }
-                  // Google Play's prominent disclosure: what the service looks at and when, before
-                  // the user turns it on (docs/dictation.md §20.12).
-                  shell.confirm({
-                    title: t("mobile.bubble.pasteDisclosureTitle"),
-                    body: t("mobile.bubble.pasteDisclosure"),
-                    confirmLabel: t("mobile.bubble.pasteAgree"),
-                    cancelLabel: t("mobile.bubble.pasteDecline"),
-                    tone: "primary",
-                    onConfirm: () => {
-                      void save({ pasteEnabled: true }).then((saved) => {
-                        if (saved && !status.accessibilityEnabled)
-                          control.openAccessibilitySettings().catch(() => undefined);
-                      });
-                    },
-                  });
+                  if (enabled) enablePaste({ pasteEnabled: true });
+                  else void save({ pasteEnabled: false });
                 }}
                 testID="bubble-paste-enabled"
               />
+              <SwitchRow
+                title={t("mobile.bubble.directPasteEnabled")}
+                description={t("mobile.bubble.directPasteEnabledBody")}
+                value={status.directPasteEnabled}
+                onValueChange={(enabled) => {
+                  if (enabled) enablePaste({ directPasteEnabled: true });
+                  else void save({ directPasteEnabled: false });
+                }}
+                testID="bubble-direct-paste-enabled"
+              />
             </Rows>
-            {status.pasteEnabled && !status.accessibilityEnabled && (
+            {status.lastPasteResult !== undefined && (
+              <View style={styles.pasteService}>
+                <Hint testID="bubble-last-paste">
+                  {t(`mobile.bubble.lastPaste.${status.lastPasteResult}`)}
+                </Hint>
+              </View>
+            )}
+            {(status.pasteEnabled || status.directPasteEnabled) && !status.accessibilityEnabled && (
               <View style={styles.pasteService} testID="bubble-paste-needs-service">
-                <Hint>{t("mobile.bubble.pasteNeedsService")}</Hint>
+                <Hint>
+                  {t("mobile.bubble.pasteNeedsService", { service: status.accessibilityLabel })}
+                </Hint>
                 <Hint testID="bubble-paste-restricted">{t("mobile.bubble.pasteRestricted")}</Hint>
                 <View style={styles.pasteButtons}>
                   <Button
@@ -316,17 +346,20 @@ function BubblePage({ control }: { control: BubbleControl }) {
           </Section>
           <Section title={t("mobile.bubble.result")}>
             <Rows>
-              <SwitchRow
-                title={t("mobile.bubble.refine")}
-                description={t("mobile.bubble.refineBody")}
-                value={settings.engines.refine_enabled}
-                onValueChange={(refine_enabled) => {
-                  void backend.invoke("settings_set_engines", {
-                    engines: { ...settings.engines, refine_enabled },
-                  });
-                }}
-                testID="bubble-refine"
-              />
+              <View>
+                <SwitchRow
+                  title={t("mobile.bubble.refine")}
+                  description={t("mobile.bubble.refineBody")}
+                  value={settings.engines.refine_enabled}
+                  onValueChange={(refine_enabled) => {
+                    void backend.invoke("settings_patch_engines", { patch: { refine_enabled } });
+                  }}
+                  testID="bubble-refine"
+                />
+                <PolishGap testID="bubble-refine-setup">
+                  <ConfigurePolish testID="bubble-configure-ai" />
+                </PolishGap>
+              </View>
               <SwitchRow
                 title={t("mobile.bubble.showResult")}
                 description={t("mobile.bubble.showResultBody")}
@@ -394,13 +427,6 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingHorizontal: 16,
     paddingVertical: 14,
-  },
-  permissionIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
   },
   granted: { fontSize: 13, lineHeight: 18, fontWeight: "500" },
   pasteService: { paddingHorizontal: 16, paddingBottom: 14, gap: 8 },

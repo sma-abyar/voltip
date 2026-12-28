@@ -21,7 +21,55 @@ internal enum class PasteOutcome {
     NOT_PASTED,
 }
 
+/** Only a status code crosses the bridge. No field or dictated text. */
+internal enum class PasteResult(val key: String) {
+    COPIED("copied"),
+    LIMITED("limited"),
+    UNAVAILABLE("unavailable"),
+    NO_WINDOWS("noWindows"),
+    NO_WINDOW("noWindow"),
+    IME_FOCUS("imeFocus"),
+    SYSTEM_FOCUS("systemFocus"),
+    OTHER_DISPLAY("otherDisplay"),
+    NO_ACTIVE_INPUT("noActiveInput"),
+    UNCONFIRMED_OWNER("unconfirmedOwner"),
+    NO_INPUT("noInput"),
+    WINDOW_MISMATCH("windowMismatch"),
+    NO_FIELD("noField"),
+    FOCUS_CHANGED("focusChanged"),
+    DECLINED("declined"),
+    REQUESTED("requested"),
+    ;
+
+    val warning get() = this != COPIED && this != REQUESTED
+
+    /** When the transcript is hidden the warning contains no dictated text. */
+    fun showLabel(showResult: Boolean) = showResult || warning
+}
+
 internal object BubblePasteDecision {
+    fun finish(
+        captured: PasteTargetId?,
+        current: PasteTargetId?,
+        sameNode: Boolean,
+        available: () -> Boolean,
+        copy: () -> Unit = {},
+        request: () -> Boolean,
+    ): PasteResult {
+        // Synchronous window inspection can finish after the service has stopped.
+        if (!available()) return PasteResult.UNAVAILABLE
+        if (captured == null) return PasteResult.NO_FIELD
+        if (outcome(true, true, captured, current, sameNode) != PasteOutcome.PASTE) return PasteResult.FOCUS_CHANGED
+        copy()
+        if (!available()) return PasteResult.UNAVAILABLE
+        return if (request()) PasteResult.REQUESTED else PasteResult.DECLINED
+    }
+
+    /** The phone always copies to the clipboard first. An explicit `done.clipboard_code`
+     * (notably `too_long`, §22) means the core requires the text to stay there. */
+    fun shouldRequestPaste(requested: Boolean, clipboardCode: String): Boolean =
+        requested && clipboardCode.isEmpty()
+
     /**
      * [requested]: the finger let go in the paste position; [connected]: the accessibility service
      * is connected; [captured]: the field focused when the gesture was first armed; [current]: the

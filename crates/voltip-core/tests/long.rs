@@ -21,8 +21,9 @@ use voltip_core::dictation::fakes::{
 use voltip_core::dictation::long::{self, REFINE_SKIPPED, TOO_LONG_TO_PASTE};
 use voltip_core::dictation::{ClipboardCode, SegmentProgress, Via};
 use voltip_core::{
-    AppCore, AudioCacheSettings, CoreCommand, CoreConfig, CoreEvent, CoreHandle, DictationPhase, DictationStatus, EngineSettings, FailureCode, FallbackModel,
-    FallbackSettings, HistoryEntry, Outcome, OutputMode, ProviderId, RecordingSettings, RecordingSource, Segment, Settings, SettingsStore,
+    Activation, AppCore, AudioCacheSettings, CoreCommand, CoreConfig, CoreEvent, CoreHandle, DictationPhase, DictationStatus, EdgeSource, EngineSettings,
+    FailureCode, FallbackModel, FallbackSettings, HistoryEntry, Outcome, OutputMode, ProviderId, RecordingSettings, RecordingSource, Segment, Settings,
+    SettingsStore, SwitchRefusal, TakeKind, now_ms,
 };
 use voltip_identity::MemorySecretStore;
 
@@ -546,7 +547,80 @@ async fn two_hours_make_240_segments() {
     node.handle.send(CoreCommand::Shutdown).await.unwrap();
 }
 
-/// Past 2000 characters the text is not cleaned up (the history's presets take it in parts); past
+/// Issue #299: a long recording was skipped even when 重新识别 chose a personal LLM for it.
+#[tokio::test]
+async fn regression_issue_299_a_long_retake_uses_its_own_llm_and_keeps_the_paste_limit() {
+    use voltip_core::audio_cache::PolishChoice;
+
+    let rewrite = "长".repeat(long::PASTE_MAX_CHARS + 1);
+    let mut node = start_with(
+        tempfile::tempdir().unwrap(),
+        FakeAudio::speech().long(150),
+        FakeTranscriber::numbered(410, &[], Duration::ZERO),
+        FakeInjector::paste(),
+        10,
+        None,
+        FakeRefiner::ok(&rewrite),
+    );
+    ready(&mut node).await;
+    node.handle.send(CoreCommand::DictationStart).await.unwrap();
+    statuses_until(&mut node, |s| listening_with(s, SegmentProgress { done: 5, total: 5 })).await;
+    let (done, _) = stop(&mut node).await;
+    assert!(matches!(done, DictationPhase::Done { refined: false, .. }));
+    let entry = newest_entry(&mut node).await;
+    let cache = cache_until(&mut node, |v| v.recordings.first().is_some_and(|r| r.status.entry() == Some(entry.id))).await;
+    let id = cache.recordings[0].id;
+    let models = RetakeModels { refine: Some(PolishChoice::Remote { provider: ProviderId::Ollama, model: "personal".into() }), ..Default::default() };
+    node.handle.send(CoreCommand::AudioRetake { id, models }).await.unwrap();
+    let seen = statuses_until(&mut node, |s| s.phase.is_terminal()).await;
+    assert!(matches!(&seen.last().unwrap().phase, DictationPhase::Done { raw_text, refined: true, via: Via::Clipboard, .. }
+        if raw_text.chars().count() > long::REFINE_MAX_CHARS));
+    assert_eq!(node.refiner.calls(), 1);
+    assert_eq!(newest_entry(&mut node).await.refine_provider, Some(ProviderId::Ollama));
+
+    // The same LLM now selected for ordinary takes: the final length still protects a paste.
+    let mut engines = fake_engines();
+    engines.llm_provider = ProviderId::Ollama;
+    engines.providers.entry(ProviderId::Ollama).or_default().llm_model = Some("personal".into());
+    node.handle.send(CoreCommand::SetEngines(engines)).await.unwrap();
+    wait(&mut node, |e| matches!(e, CoreEvent::Engines(s) if s.llm_provider == Some(ProviderId::Ollama)).then_some(())).await;
+    node.handle.send(CoreCommand::DictationStart).await.unwrap();
+    statuses_until(&mut node, |s| listening_with(s, SegmentProgress { done: 5, total: 5 })).await;
+    let (done, _) = stop(&mut node).await;
+    assert!(matches!(done, DictationPhase::Done { refined: true, clipboard_code: Some(ClipboardCode::TooLong), .. }));
+    assert_eq!(node.refiner.calls(), 2);
+    assert_eq!(node.injector.clipboard_copies(), [rewrite.clone(), rewrite]);
+    node.handle.send(CoreCommand::Shutdown).await.unwrap();
+}
+
+/// Issue #299: streaming_final and a file-backed take must agree on using the personal LLM.
+#[tokio::test]
+async fn regression_issue_299_a_long_streaming_final_is_polished_once() {
+    let text = "字".repeat(long::REFINE_MAX_CHARS + 1);
+    let streaming = FakeStreaming::words(vec![text.clone()], 1);
+    let mut node = start_streaming(FakeAudio::speech().long(150), FakeTranscriber::err("unexpected"), streaming, OutputMode::StreamingFinal);
+    ready(&mut node).await;
+    let mut engines = EngineSettings {
+        output_mode: OutputMode::StreamingFinal,
+        llm_provider: ProviderId::Ollama,
+        local_preview: true,
+        refine_enabled: true,
+        ..fake_engines()
+    };
+    engines.providers.entry(ProviderId::Ollama).or_default().llm_model = Some("personal".into());
+    node.handle.send(CoreCommand::SetEngines(engines)).await.unwrap();
+    wait(&mut node, |e| matches!(e, CoreEvent::Engines(s) if s.llm_provider == Some(ProviderId::Ollama)).then_some(())).await;
+    node.handle.send(CoreCommand::DictationStart).await.unwrap();
+    statuses_until(&mut node, |s| matches!(&s.phase, DictationPhase::Listening { live: Some(words), .. } if !words.committed.is_empty())).await;
+    wait_recorded(node.dir.path(), 150).await;
+    let (done, _) = stop(&mut node).await;
+    assert!(matches!(done, DictationPhase::Done { refined: true, mode: OutputMode::StreamingFinal, .. }));
+    assert_eq!(node.refiner.inputs(), [(text, Vec::new())]);
+    assert_eq!(node.injector.injected(), ["润色后的全文。"]);
+    node.handle.send(CoreCommand::Shutdown).await.unwrap();
+}
+
+/// Past 2000 characters the built-in service skips the clean-up (the history's presets take it in parts); past
 /// 5000 it is left on the clipboard instead of pasted, and the history says why.
 #[tokio::test]
 async fn long_texts_skip_the_clean_up_and_very_long_ones_the_paste() {
@@ -649,7 +723,7 @@ async fn a_long_live_inject_take_that_falls_back_pastes_the_rest_from_the_file()
 }
 
 /// 用 AI 预设处理 on a long take's entry (docs/dictation.md §22): its 2100 characters in two parts
-/// through 要点纪要 and a summary of their points, the progress counted, the result stored beside the
+/// through 要点整理 and a summary of their points, the progress counted, the result stored beside the
 /// entry's own text; a cancel stores nothing, and a request without an AI service or for an entry
 /// that is gone fails at once.
 #[tokio::test]
@@ -808,4 +882,43 @@ async fn a_long_takes_segment_moves_on_when_its_model_fails() {
     );
     wait_no_recordings(node.dir.path()).await;
     node.handle.send(CoreCommand::Shutdown).await.unwrap();
+}
+
+// ---------------- the second key (docs/dictation.md §39.4) ----------------
+
+/// A second key a long recording cannot follow, or one pressed once 边说边输入 wrote a sentence,
+/// used to be ignored without a word: whoever pressed it went on speaking, and read a dictation
+/// where a translation was meant. The interface is told why with a code, the recording goes on, and
+/// the take ends as the dictation it was.
+#[tokio::test]
+async fn regression_a_second_key_a_long_or_typed_take_refuses_says_why() {
+    let long = start(FakeAudio::speech().long(150), FakeTranscriber::numbered(0, &[], Duration::ZERO), FakeInjector::paste(), 10);
+    let typed = start_streaming(FakeAudio::speech(), FakeTranscriber::ok("你好，世界。"), FakeStreaming::script(), OutputMode::LiveInject);
+    for (mut node, reason) in [(long, SwitchRefusal::Long), (typed, SwitchRefusal::Typed)] {
+        ready(&mut node).await;
+        node.handle.send(CoreCommand::SetActivation { activation: Activation::Toggle, hold_threshold_ms: 300, extra_recording_ms: 0 }).await.unwrap();
+        node.handle.send(edge(true, None)).await.unwrap();
+        statuses_until(&mut node, |s| match (&s.phase, reason) {
+            (DictationPhase::Listening { .. }, SwitchRefusal::Long) => s.segments.is_some_and(|c| c.done >= 1),
+            (DictationPhase::Listening { live: Some(live), .. }, _) => live.injected >= 1,
+            _ => false,
+        })
+        .await;
+        node.handle.send(edge(true, Some(TakeKind::Translate))).await.unwrap();
+        let told = wait(&mut node, |e| match e {
+            CoreEvent::SwitchRefused { reason, message } => Some(Ok((*reason, message.clone()))),
+            CoreEvent::Dictation(s) if s.phase.is_terminal() => Some(Err(s.clone())),
+            _ => None,
+        })
+        .await;
+        assert_eq!(told, Ok((reason, reason.text().to_owned())));
+        let (done, seen) = stop(&mut node).await;
+        assert!(matches!(done, DictationPhase::Done { .. }), "{reason:?}: {done:?}");
+        assert!(seen.iter().all(|s| s.kind == TakeKind::Dictation), "{reason:?}: {seen:?}");
+    }
+}
+
+/// The main key goes down, or, with `joined`, a second key while it is down.
+fn edge(pressed: bool, joined: Option<TakeKind>) -> CoreCommand {
+    CoreCommand::HotkeyEdge { pressed, at_ms: now_ms(), source: EdgeSource::Hotkey, purpose: TakeKind::Dictation, chorded: false, joined }
 }

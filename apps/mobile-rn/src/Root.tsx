@@ -14,7 +14,9 @@ import {
 
 import { type VoltipNativeModule, loadVoltipNative } from "../modules/voltip-native/src";
 import { App } from "./App";
-import { type BubbleControl, parseBubbleStatus } from "./backend/bubble";
+import { FatalErrors } from "./backend/FatalErrors";
+import { type BubbleControl, parseBubbleStatus, queuePasteRecording } from "./backend/bubble";
+import { installErrorReports } from "./backend/error-reports";
 import { createTransport } from "./backend/transport";
 
 /** Ask Android for the microphone (the system dialog) unless it is granted already. */
@@ -43,8 +45,12 @@ async function askFromSettings(
 function bubbleControl(native: VoltipNativeModule): BubbleControl {
   return {
     status: async () => parseBubbleStatus(await native.bubbleStatus()),
+    onChange: (listener) => native.addListener("onBubbleChanged", listener),
     configure: async (config) =>
       parseBubbleStatus(await native.bubbleConfigure(JSON.stringify(config))),
+    recordPaste: queuePasteRecording(async (pasteDebugEnabled) =>
+      parseBubbleStatus(await native.bubbleConfigure(JSON.stringify({ pasteDebugEnabled }))),
+    ),
     requestMicrophone: () => askFromSettings(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO),
     // Android 13 brought the notification permission; before it, notifications switched off are
     // switched on again in the app's notification settings.
@@ -75,6 +81,7 @@ export function Root() {
   const [accent, setAccent] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
+    let stopReports: (() => void) | undefined;
     const native = loadVoltipNative();
     // The wallpaper's colour, again whenever the app comes back to the front (it may have changed).
     const readAccent = () => {
@@ -98,9 +105,14 @@ export function Root() {
             console.warn(message, detail);
           },
         });
+        const backend = new TauriBackend(transport);
+        stopReports = installErrorReports(
+          typeof ErrorUtils === "undefined" ? undefined : ErrorUtils,
+          backend,
+        );
         setBoot({
           phase: "ready",
-          backend: new TauriBackend(transport),
+          backend,
           bubble: bubbleControl(native),
           navigationBar: (light) => {
             native.setNavigationBarButtons(light).catch(() => undefined);
@@ -112,17 +124,23 @@ export function Root() {
       });
     return () => {
       alive = false;
+      stopReports?.();
       foreground.remove();
     };
   }, []);
   if (boot.phase === "ready")
     return (
-      <App
-        backend={boot.backend}
-        accent={accent}
-        bubble={boot.bubble}
-        navigationBar={boot.navigationBar}
-      />
+      <FatalErrors
+        report={(error) => {
+          ErrorUtils.getGlobalHandler()?.(error, true);
+        }}>
+        <App
+          backend={boot.backend}
+          accent={accent}
+          bubble={boot.bubble}
+          navigationBar={boot.navigationBar}
+        />
+      </FatalErrors>
     );
   // Before the translator exists (the locale is a core setting): the splash shows no text, a failure
   // the shell's own reason.

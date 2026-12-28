@@ -1,19 +1,23 @@
 import {
-  BUILTIN_PRESETS,
   type ExportFormat,
+  type PhoneTextView,
   type HistoryEntry as Entry,
   dayLabel,
+  entryExcerpt,
   errorText,
   formatCount,
   formatDuration,
   isBuiltinPreset,
   outcomeLabel,
+  outputLanguageName,
+  phoneHistoryText,
   presetLabel,
   presetRefLabel,
+  refineModelText,
   sceneLabel,
   shortClockLabel,
   textChars,
-  refineModelText,
+  listedPresets,
 } from "@voltip/shared";
 import {
   Button,
@@ -36,8 +40,6 @@ import {
 import { useEffect, useState } from "react";
 import { Fact, Facts, PAGE, TOUCH } from "../app/phone-ui";
 import { useMobileShell } from "../app/shell";
-
-type View = "polished" | "raw" | "processed";
 
 /** The entry `id` from the core (`history_entry`), asked again on every history event (a star, a
  *  deletion): `undefined` until the answer, `null` once it is gone. */
@@ -101,7 +103,7 @@ function LongTools({
               value={preset}
               disabled={running}
               options={[
-                ...BUILTIN_PRESETS.map((id) => ({
+                ...listedPresets(settings.engines.refine_preset, preset).map((id) => ({
                   value: id,
                   label: presetLabel(id, presets, locale),
                 })),
@@ -133,20 +135,20 @@ function LongTools({
               size={2}
               className="flex-1"
             />
-            <span className="mono text-[11px] text-fg-muted">
+            <span className="mono text-caption text-fg-muted">
               {t("history.long.running", { done: view.done, total: view.total })}
             </span>
           </div>
         )}
         {view.state === "failed" && (
-          <p className="text-[12px] leading-5 text-danger">
+          <p className="text-aux leading-normal text-danger">
             {t("history.long.failed", { reason: view.reason })}
           </p>
         )}
         {view.state === "cancelled" && (
-          <p className="text-[12px] leading-5 text-fg-muted">{t("history.long.cancelled")}</p>
+          <p className="text-aux leading-normal text-fg-muted">{t("history.long.cancelled")}</p>
         )}
-        <p className="text-[12px] leading-5 text-fg-subtle">{t("history.long.note")}</p>
+        <p className="text-aux leading-normal text-fg-subtle">{t("history.long.note")}</p>
         <div className="flex flex-wrap gap-2 border-t border-border pt-3">
           <Button
             icon="share"
@@ -167,7 +169,7 @@ function LongTools({
           </Button>
         </div>
         {processed !== undefined && (
-          <span className="text-[12px] text-fg-muted">{t("history.long.txtUsesProcessed")}</span>
+          <span className="text-aux text-fg-muted">{t("history.long.txtUsesProcessed")}</span>
         )}
       </Panel>
     </section>
@@ -201,7 +203,7 @@ export function EntryText({ text, testId }: { text: string; testId: string }) {
   return (
     <Card>
       <p
-        className="text-[15px] leading-7 break-words whitespace-pre-wrap text-fg select-text"
+        className="text-body leading-7 break-words whitespace-pre-wrap text-fg select-text"
         data-testid={testId}
         data-user-text>
         {text}
@@ -223,7 +225,7 @@ export function HistoryEntry() {
   const entry = useEntry(id);
   const tooLarge = useUiState().phone_outbox_too_large.includes(id);
   const process = useHistoryProcess(id);
-  const [view, setView] = useState<View>("polished");
+  const [view, setView] = useState<PhoneTextView>("polished");
 
   if (entry === undefined) return null;
   if (entry === null)
@@ -238,9 +240,7 @@ export function HistoryEntry() {
     );
 
   const processed = process.view.state === "done" ? process.view.processed : entry.processed;
-  const shown: View = view === "processed" && processed === undefined ? "polished" : view;
-  const text =
-    shown === "raw" ? entry.raw_text : shown === "processed" ? (processed?.text ?? "") : entry.text;
+  const { views, shown, text } = phoneHistoryText(entry, processed, view, locale);
   const outcome = outcomeLabel(entry.outcome, locale);
   // A take a computer delivered (docs/dictation.md §20.7): the phone has the text the computer
   // reported and the length of the audio; the models and timings are in the computer's history.
@@ -264,7 +264,7 @@ export function HistoryEntry() {
       title: t("history.confirm.deleteTitle"),
       body: t("history.confirm.deleteBody", {
         when: `${dayLabel(entry.at_ms, now, locale)} ${shortClockLabel(entry.at_ms)}`,
-        excerpt: `${entry.text.slice(0, 40)}${entry.text.length > 40 ? "…" : ""}`,
+        excerpt: entryExcerpt(entry),
       }),
       confirmLabel: t("common.delete"),
       onConfirm: () => {
@@ -272,13 +272,6 @@ export function HistoryEntry() {
       },
     });
   };
-  const views: { value: View; label: string }[] = [
-    { value: "polished", label: t("history.view.polished") },
-    { value: "raw", label: t("history.view.raw") },
-    ...(processed === undefined
-      ? []
-      : [{ value: "processed" as const, label: t("history.view.processed") }]),
-  ];
 
   return (
     <div className={PAGE} data-testid="phone-entry">
@@ -286,7 +279,7 @@ export function HistoryEntry() {
         when={`${dayLabel(entry.at_ms, now, locale)} ${shortClockLabel(entry.at_ms)}`}
         outcome={outcome}
       />
-      {entry.refined && (
+      {views.length > 1 && (
         <Segmented
           label={t("history.view.label")}
           value={shown}
@@ -296,8 +289,8 @@ export function HistoryEntry() {
         />
       )}
       {shown === "processed" && processed !== undefined && (
-        <p className="px-1 text-[12px] leading-5 text-fg-muted" data-user-text>
-          {t("history.view.processedBy", { preset: processed.preset.name })}
+        <p className="px-1 text-aux leading-normal text-fg-muted" data-user-text>
+          {t("history.view.processedBy", { preset: presetRefLabel(processed.preset, locale) })}
         </p>
       )}
       <EntryText text={text} testId="phone-entry-text" />
@@ -327,7 +320,9 @@ export function HistoryEntry() {
         </Button>
       </div>
       {tooLarge && (
-        <p className="px-1 text-[12px] leading-5 text-fg-muted" data-testid="phone-entry-too-large">
+        <p
+          className="px-1 text-aux leading-normal text-fg-muted"
+          data-testid="phone-entry-too-large">
           {t("mobile.entry.tooLarge")}
         </p>
       )}
@@ -351,7 +346,7 @@ export function HistoryEntry() {
             <Fact label={t("history.detail.asrModel")}>
               <span className="mono">{entry.asr_model}</span>
             </Fact>
-            <Fact label={t("history.detail.refineModel")}>
+            <Fact label={t("history.llm.polish.model")}>
               {entry.refine_model === undefined ? (
                 refineModelText(entry, locale)
               ) : (
@@ -363,6 +358,12 @@ export function HistoryEntry() {
                 <span {...(isBuiltinPreset(entry.preset.id) ? {} : { "data-user-text": "" })}>
                   {presetRefLabel(entry.preset, locale)}
                 </span>
+              </Fact>
+            )}
+            {/* docs/dictation.md §21.7: the polish wrote the take in this language. */}
+            {entry.output_language !== undefined && (
+              <Fact label={t("history.detail.outputLanguage")}>
+                <span data-endonyms="">{outputLanguageName(entry.output_language, t)}</span>
               </Fact>
             )}
             {entry.scene !== undefined && (
@@ -377,7 +378,9 @@ export function HistoryEntry() {
         )}
       </Facts>
       {sent && (
-        <p className="px-1 text-[12px] leading-5 text-fg-muted" data-testid="phone-entry-sent-note">
+        <p
+          className="px-1 text-aux leading-normal text-fg-muted"
+          data-testid="phone-entry-sent-note">
           {t("mobile.entry.sentNote")}
         </p>
       )}

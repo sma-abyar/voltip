@@ -66,8 +66,7 @@ describe("Settings · Local models · Add a model", () => {
     await waitFor(() => {
       expect(screen.getByRole("article", { name: "TinyASR en-fa" })).toBeInTheDocument();
     });
-    const library = screen.getByRole("list", { name: /本地模型库|Model library/ });
-    expect(within(library).queryByRole("article", { name: "TinyASR fa" })).toBeNull();
+    expect(screen.queryByRole("article", { name: "TinyASR fa" })).toBeNull();
   });
 
   it("an ambiguous ONNX model lets the user choose Paraformer and installs that engine", async () => {
@@ -179,9 +178,8 @@ describe("Settings · Local models · Add a model", () => {
     expect(
       activePreviewModelId(previews, backend.peek().settings.engines.local_preview_model),
     ).toBe("zipformer-stream-zh-en");
-    // Open the live preview tab and choose the imported model for preview.
-    const tab = await screen.findByRole("radio", { name: /识别设置|Recognition/ });
-    await user.click(tab);
+    // Settings › 说话 › 识别语言与文字 unfolds 实时预览; choose the imported model there.
+    await user.click(await screen.findByTestId("speech-options-link"));
     const live = await screen.findByTestId("live-preview");
     const button = within(live).getByTestId(`model-preview-${imported.id}`);
     expect(button).not.toBeDisabled();

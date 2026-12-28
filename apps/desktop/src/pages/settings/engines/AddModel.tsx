@@ -3,17 +3,12 @@ import {
   type ModelState,
   type SourceCandidate,
   isRecognitionModel,
+  localModelPatch,
 } from "@voltip/shared";
 import { Badge, Button, Input, Progress, cx, useBackend, useI18n, useUiState } from "@voltip/ui";
 import { useState } from "react";
 import { useShell } from "../../../app/shell-context";
-import {
-  activateLocalModel,
-  downloadFraction,
-  formatBytes,
-  languageSummary,
-  modelEngineLabel,
-} from "./helpers";
+import { downloadFraction, formatBytes, languageSummary, modelEngineLabel } from "./helpers";
 
 /** Add a local model from a link (GitHub folder/file, raw link, Hugging Face) or a local path
  *  (§10.11): a compact source field, metadata-only preview, candidate choice for folders, a
@@ -86,13 +81,11 @@ export function AddModel() {
   const existing = (id: string): ModelState | undefined => state.models.find((m) => m.id === id);
   const useExisting = (model: ModelState) => {
     if (isRecognitionModel(model)) {
-      void backend.invoke("settings_set_engines", {
-        engines: activateLocalModel(state.settings.engines, model.id),
-      });
+      void backend.invoke("settings_patch_engines", { patch: localModelPatch(model.id) });
       shell.toast({ message: t("model.activated", { name: model.name }), duration: 3000 });
     } else {
-      void backend.invoke("settings_set_engines", {
-        engines: { ...state.settings.engines, local_preview_model: model.id, local_preview: true },
+      void backend.invoke("settings_patch_engines", {
+        patch: { local_preview_model: model.id, local_preview: true },
       });
       shell.toast({ message: t("model.add.previewSet", { name: model.name }), duration: 3000 });
     }

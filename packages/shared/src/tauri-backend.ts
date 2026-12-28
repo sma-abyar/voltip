@@ -4,11 +4,14 @@ import { listen as tauriListen } from "@tauri-apps/api/event";
 
 import type { Backend, DropListener, EventListener, FrameListener, Unsubscribe } from "./backend";
 import {
+  type CommandArgs,
   type ArgsOf,
   type AttachmentFile,
+  type OverlayArea,
   type OverlayDragPhase,
   type BackupParts,
   type ImportMode,
+  chatThinkingSchema,
   type ConsolePage,
   type ExportFormat,
   type FeedbackDraft,
@@ -30,6 +33,7 @@ import {
   type VocabularyBacktestArgs,
   UI_EVENT_NAME,
   acceptOutcomeSchema,
+  appIconsSchema,
   appRefSchema,
   audioDeviceSchema,
   backupExportOutcomeSchema,
@@ -44,6 +48,7 @@ import {
   exportOutcomeSchema,
   builtinSceneTermsSchema,
   feedbackInfoSchema,
+  feedbackLogSchema,
   feedbackReceiptSchema,
   historyEntrySchema,
   historyHitsSchema,
@@ -54,6 +59,7 @@ import {
   importsViewSchema,
   injectPreflightSchema,
   levelFrameSchema,
+  overlayExtentSchema,
   pasteOutcomeSchema,
   permissionReportSchema,
   ruleWarningSchema,
@@ -282,6 +288,11 @@ export class TauriBackend implements Backend {
     return appRefSchema.array().parse(raw);
   }
 
+  async appIcons(ids: readonly string[]) {
+    const raw = await this.transport.invoke("app_icons", { ids: [...ids] });
+    return appIconsSchema.parse(raw);
+  }
+
   async historyQuery(args: HistoryQueryArgs) {
     const raw = await this.transport.invoke("history_query", { ...args });
     return historyPageSchema.parse(raw);
@@ -324,6 +335,11 @@ export class TauriBackend implements Backend {
 
   async permissionsRequest(permission: Permission): Promise<void> {
     await this.transport.invoke("permissions_request", { permission });
+  }
+
+  async chatThinkingOptions({ baseUrl, model }: { baseUrl: string; model: string }) {
+    const raw = await this.transport.invoke("chat_thinking_options", { baseUrl, model });
+    return chatThinkingSchema.array().parse(raw);
   }
 
   async providerConsoleOpen(
@@ -376,6 +392,11 @@ export class TauriBackend implements Backend {
     return feedbackInfoSchema.parse(raw);
   }
 
+  async feedbackLog() {
+    const raw = await this.transport.invoke("feedback_log");
+    return feedbackLogSchema.nullable().parse(raw);
+  }
+
   async feedbackSubmit(draft: FeedbackDraft) {
     const raw = await this.transport.invoke("feedback_submit", { ...draft });
     return feedbackReceiptSchema.parse(raw);
@@ -395,6 +416,10 @@ export class TauriBackend implements Backend {
 
   async feedbackAttachmentsClear() {
     await this.transport.invoke("feedback_attachments_clear");
+  }
+
+  async logsOpen() {
+    await this.transport.invoke("logs_open");
   }
 
   async phoneClipboardRead() {
@@ -431,6 +456,11 @@ export class TauriBackend implements Backend {
     return pasteOutcomeSchema.parse(raw);
   }
 
+  async askInsert() {
+    const raw = await this.transport.invoke("ask_insert");
+    return pasteOutcomeSchema.parse(raw);
+  }
+
   async overlayDrag(
     phase: OverlayDragPhase,
     id: number,
@@ -442,6 +472,12 @@ export class TauriBackend implements Backend {
 
   async overlayMovable() {
     return z.boolean().parse(await this.transport.invoke("overlay_movable"));
+  }
+
+  async overlayResize(height: number, areas?: readonly OverlayArea[]) {
+    return overlayExtentSchema.parse(
+      await this.transport.invoke("overlay_resize", { height, ...(areas && { areas }) }),
+    );
   }
 
   async openHistory() {
@@ -477,7 +513,26 @@ export class TauriBackend implements Backend {
     await this.transport.invoke("main_window_navigate", { path });
   }
 
-  async meter(deviceId: string | undefined, onFrame: FrameListener): Promise<Unsubscribe> {
+  async openLink(url: string) {
+    await this.transport.invoke("link_open", { url });
+  }
+
+  async pageError(message: string) {
+    await this.transport.invoke("page_error", { message });
+  }
+
+  meter(deviceId: string | undefined, onFrame: FrameListener): Promise<Unsubscribe> {
+    return this.levels({ deviceId: deviceId ?? null }, onFrame);
+  }
+
+  takeLevels(onFrame: FrameListener): Promise<Unsubscribe> {
+    return this.levels({ deviceId: null, takesOnly: true }, onFrame);
+  }
+
+  private async levels(
+    args: CommandArgs["audio_meter_start"],
+    onFrame: FrameListener,
+  ): Promise<Unsubscribe> {
     const warn = this.warn();
     const channel = (this.transport.channel ?? newChannel)();
     let stopped = false;
@@ -490,10 +545,7 @@ export class TauriBackend implements Backend {
       else warn("audio meter frame dropped: payload failed validation", parsed.error.issues);
     };
     // The shell owns the microphone (one hub, many subscribers): the id names this subscription.
-    const raw = await this.transport.invoke("audio_meter_start", {
-      deviceId: deviceId ?? null,
-      onFrame: channel,
-    });
+    const raw = await this.transport.invoke("audio_meter_start", { ...args, onFrame: channel });
     const id = z.number().int().nonnegative().parse(raw);
     return () => {
       if (stopped) return;

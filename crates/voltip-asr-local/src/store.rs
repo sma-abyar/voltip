@@ -35,6 +35,7 @@ use voltip_core::{
 };
 
 use crate::catalogue::{CATALOGUE, Capability, Engine, ModelEntry, ModelFile, Package, Tier};
+use crate::logged::last_name;
 use crate::model::{IMPORT_METADATA_FILE, IMPORT_VERSION, ImportOrigin, ImportRecord, Model};
 use crate::root::ModelsRoot;
 use crate::source::{FileOrigin, RemoteHosts, ResolvedCandidate};
@@ -703,7 +704,7 @@ impl ModelStore {
             files: entry.files().iter().map(|f| (f.name.to_owned(), f.sha256.to_owned())).collect(),
         };
         write_manifest(&dir, &manifest).await.map_err(ImportError::Store)?;
-        tracing::info!(model = id, dir = %dir.display(), "model imported by hand");
+        tracing::info!(model = id, "model imported by hand");
         // As after a download: the dependencies come along when they are wanted, best effort.
         if entry.engine.is_offline() {
             self.spawn_auxiliary_download();
@@ -741,7 +742,7 @@ impl ModelStore {
         }
         manifest.downloaded_at = now_secs();
         write_manifest(&dir, &manifest).await?;
-        tracing::info!(model = entry.id, dir = %dir.display(), "model installed");
+        tracing::info!(model = entry.id, "model installed");
         Ok(ModelInstallState::Installed { path: dir.to_string_lossy().into_owned(), installed_at: manifest.downloaded_at })
     }
 
@@ -1576,7 +1577,8 @@ pub(crate) fn sync_dir(dir: Option<&Path>) {
     if let Some(dir) = dir
         && let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all())
     {
-        tracing::debug!(dir = %dir.display(), error = %e, "directory flush refused");
+        // Without its name: it can be the library's own folder, which the user may have named.
+        tracing::debug!(error = %e, "directory flush refused");
     }
     #[cfg(not(unix))]
     let _ = dir;
@@ -1593,7 +1595,7 @@ async fn remove_if_present(path: &Path) {
     match tokio::fs::remove_file(path).await {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => tracing::warn!(path = %path.display(), error = %e, "could not delete a leftover download"),
+        Err(e) => tracing::warn!(file = %last_name(path), error = %e, "could not delete a leftover download"),
     }
 }
 
@@ -1651,7 +1653,7 @@ fn unpack(archive: &Path, folder: &str, wanted: &[&ModelFile], dir: &Path, cance
         if cancel.is_cancelled() {
             return StoreError::Cancelled;
         }
-        tracing::warn!(archive = %archive.display(), error = %e, "the package does not unpack");
+        tracing::warn!(archive = %last_name(archive), error = %e, "the package does not unpack");
         StoreError::Package(PackageProblem::Broken)
     };
     let mut left: Vec<&ModelFile> = wanted.to_vec();

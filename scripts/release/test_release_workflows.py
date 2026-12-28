@@ -353,6 +353,9 @@ class CandidateBuild(unittest.TestCase):
         self.assertNotIn("versionCode", app["android"])
         self.assertEqual(app["android"]["package"], "dev.voltip.mobile")
         self.assertEqual(app["name"], "Voltip")
+        # The history holds what was said: it stays out of the system's cloud backup. Expo's
+        # default is to back the data folder up.
+        self.assertIs(app["android"].get("allowBackup"), False)
 
     def test_regression_the_release_apk_starts_on_a_device_before_it_is_sealed(self) -> None:
         # 2026-10-01: 0.0.18 and 0.0.19 closed at once on the user's phone although every package
@@ -377,6 +380,31 @@ class CandidateBuild(unittest.TestCase):
                 body = self.jobs[leg]
                 self.assertIn("VOLTIP_FEEDBACK_URL: ${{ secrets.VOLTIP_FEEDBACK_URL }}", body)
                 self.assertIn("VOLTIP_FEEDBACK_TOKEN: ${{ secrets.VOLTIP_FEEDBACK_TOKEN }}", body)
+
+    def test_the_packages_carry_every_built_in_engine(self) -> None:
+        # docs/dictation.md §3.19: the built-in clean-up is part of the packages until it closes, beside
+        # the recognition, the relay and the device tickets.
+        baked_in = (
+            "VOLTIP_ASR_URL", "VOLTIP_ASR_TOKEN", "VOLTIP_ASR_MODEL", "VOLTIP_REFINE_URL", "VOLTIP_REFINE_API_KEY", "VOLTIP_REFINE_MODEL",
+            "VOLTIP_RELAY_URL", "VOLTIP_AUTH_URL",
+        )
+        for leg in self.LEGS:
+            for name in baked_in:
+                with self.subTest(leg=leg, name=name):
+                    self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", self.jobs[leg])
+        # A package without one of them is refused before anything is built.
+        prepare = self.jobs["prepare"]
+        required = re.search(r"for name in ((?:VOLTIP_\w+ ?)+); do", prepare)
+        assert required is not None
+        self.assertEqual(set(required.group(1).split()), {*baked_in, "VOLTIP_ACCESS_MASTER"})
+        for name in required.group(1).split():
+            with self.subTest(required=name):
+                self.assertIn(f"{name}_PRESENT: ${{{{ secrets.{name} != '' }}}}", prepare)
+        # Every desktop package and the server is still searched for a provider's key.
+        self.assertIn("voltip_scan_provider_keys", self.jobs["bundle-linux"])
+        self.assertIn("voltip_scan_provider_keys", self.jobs["bundle-macos"])
+        for script in ("build-windows-x64.sh", "build-android-rn.sh"):
+            self.assertIn("voltip_scan_provider_keys", (ROOT / "scripts" / script).read_text(encoding="utf-8"))
 
     def test_every_leg_bakes_in_the_build_key_and_auth_url(self) -> None:
         # docs/pairing.md 「设备票据」: an official build proves its version with the build key and
@@ -494,6 +522,45 @@ class ContinuousIntegration(unittest.TestCase):
         self.assertIn("needs: [android]", body)
         self.assertIn(".github/scripts/android-device-smoke.sh android-apk device", body)
         self.assertIn("name: voltip-android-apk", self.jobs["android"])
+
+    def test_regression_ci_exercises_paste_in_a_different_android_app(self) -> None:
+        # A check mark after recognition did not prove anything was pasted on Xiaomi.
+        build, device = self.jobs["android"], self.jobs["android-device"]
+        self.assertIn(".github/scripts/paste-probe/build.sh paste-apks", build)
+        for job in [build, device]:
+            self.assertIn("name: android-paste-probe", job)
+        self.assertIn(".github/scripts/paste-probe/run.sh paste-apks", device)
+        self.assertNotIn("paste-probe", (ROOT / ".github/workflows/release-candidate.yml").read_text())
+
+    def test_regression_android_17_runs_the_paste_probe_on_a_separate_avd(self) -> None:
+        # The Xiaomi 17 Pro Max still could not confirm its input window after the
+        # API 35 probe passed. Android 17 SDK packages include the minor version.
+        steps = self.jobs["android-device"].split("\n      - name: ")
+        runs = [s for s in steps if "uses: reactivecircus/android-emulator-runner@" in s]
+        self.assertEqual(len(runs), 2)
+        first, second = runs
+        self.assertEqual(
+            next(line for line in first.splitlines() if "uses: " in line),
+            next(line for line in second.splitlines() if "uses: " in line),
+        )
+        self.assertIn("api-level: 35", first)
+        self.assertIn(".github/scripts/android-device-smoke.sh android-apk device", first)
+        self.assertIn(".github/scripts/paste-probe/run.sh paste-apks", first)
+        self.assertIn("api-level: '37.0'", second)
+        self.assertIn("target: default", second)
+        self.assertIn("arch: x86_64", second)
+        self.assertIn("avd-name: paste-api37", second)
+        self.assertNotIn("avd-name: paste-api37", first)
+        self.assertIn("force-avd-creation: false", second)
+        self.assertIn("emulator-port: 5556", second)
+        self.assertRegex(second, r"adb shell getprop ro\.build\.version\.sdk .* = 37\n")
+        self.assertIn(".github/scripts/paste-probe/run.sh paste-apks", second)
+        self.assertNotIn("android-device-smoke.sh", second)
+        self.assertNotIn("continue-on-error", second)
+        prepare = steps[steps.index(second) - 1]
+        self.assertIn("cmdline-tools;22.0", prepare)
+        self.assertIn("system-images;android-37.0;default;x86_64", prepare)
+        self.assertIn("target=android-37.0", prepare)
 
     def test_regression_the_react_native_build_compiles_nothing_for_the_build_host(self) -> None:
         # PR #123's first CI run: the UniFFI bindings came from a debug build of the shell for the
@@ -715,6 +782,15 @@ class ServerPackageBuild(unittest.TestCase):
 class WindowsPackageScript(unittest.TestCase):
     """scripts/build-windows-x64.sh (`make windows-x64`), which ci.yml's windows-cross job and the
     candidate's Windows leg run, bundles NSIS with the bundler's tools already in place."""
+
+    def test_regression_xwin_can_find_the_sdk_headers_in_a_cold_cache(self) -> None:
+        # Run 48922322622: cargo-xwin 0.20.2 cannot find x86_64 headers in the 26100
+        # manifest (forward slashes). A clean fetch of 22621 and the protocol check pass.
+        for name, job in (("ci.yml", "windows-cross"), ("release-candidate.yml", "bundle-windows")):
+            with self.subTest(workflow=name):
+                leg = jobs(WORKFLOWS / name)[job]
+                self.assertIn('XWIN_SDK_VERSION: "10.0.22621"', leg.split("    steps:")[0])
+                self.assertRegex(leg, r"key: xwin-crt-sdk-.*\$\{\{ env\.XWIN_SDK_VERSION \}\}")
 
     def test_regression_the_nsis_bundle_finds_its_tools_in_place(self) -> None:
         # Run 42567630080 (main, 2026-11-09, job 128997576493): the bundler downloaded

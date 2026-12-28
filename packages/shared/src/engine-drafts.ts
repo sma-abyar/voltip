@@ -1,12 +1,15 @@
 // The provider cards' editing logic, shared by the desktop's engines pane and the phone's settings
 // (user decision 2026-10-01: the phone configures its own providers): what a card's draft holds,
-// how it folds into `EngineSettings` (`settings_set_engines` is all or nothing), the model choices,
-// the checks before a save and the probe's answer as a line. Moved here from
+// how it folds into `EngineSettings` (`enginePatch` works out what is sent from it), the model
+// choices, the checks before a save and the probe's answer as a line. Moved here from
 // `apps/desktop/src/pages/settings/engines/helpers.ts`, which re-exports it.
 import { zhT, type Messages, type TFunction } from "./i18n";
+import type { Backend } from "./backend";
 import { asrStreams, glossaryRoute } from "./providers";
-import { isStreamingOutputMode } from "./schema";
+import { isStreamingOutputMode, OUTPUT_LANGUAGE_SOURCE } from "./schema";
 import type {
+  ChatOptions,
+  ChatThinking,
   EngineSettings,
   EngineStatus,
   LlmApi,
@@ -35,6 +38,8 @@ export interface ProviderDraft {
   api?: LlmApi;
   /** `undefined` sends no effort. */
   reasoning?: ReasoningEffort;
+  /** Only edits to the current Chat target travel with a save. */
+  chat?: ChatDraft;
   /** A vendor whose credential has several fields edits it here instead of `key`. */
   credential?: CredentialDraft;
 }
@@ -163,6 +168,161 @@ export function choosesInterface(provider: ProviderId, kind: ServiceKind): boole
   return provider === "custom" && kind === "llm";
 }
 
+/** An empty model field removes the old override. The next request uses the first
+ *  preset (custom endpoints and Ollama have none), even while the old model is in effect. */
+export function draftModel(
+  draft: ProviderDraft,
+  service: ServiceStatus,
+  kind: ServiceKind,
+): string {
+  return draft.model.trim() || (kind === "llm" ? (service.presets[0] ?? "") : service.model);
+}
+
+const TOKEN_LIMITS = ["4096", "8192", "16384", "32768"];
+
+/** A key-free edit for one provider, endpoint and model. Keep unvalidated input as
+ *  text until the user saves, including a custom limit that happens to equal a preset. */
+export interface ChatDraft {
+  provider: ProviderId;
+  baseUrl: string;
+  model: string;
+  thinking: ChatThinking | undefined;
+  limit: string;
+  customTokens: string;
+}
+
+function sameTarget(row: ChatOptions, chat: Pick<ChatDraft, "baseUrl" | "model">): boolean {
+  return row.base_url === chat.baseUrl && row.model === chat.model;
+}
+
+/** Read the pair the form would save, never the previous effective model or URL.
+ *  Credentials, query and fragment data do not belong in a second setting or a lookup. */
+export function chatDraft(
+  settings: EngineSettings,
+  provider: ProviderStatus,
+  kind: ServiceKind,
+  draft: ProviderDraft,
+): ChatDraft | undefined {
+  const service = provider.llm;
+  if (kind !== "llm" || !service || provider.id === "builtin" || draft.api === "responses")
+    return undefined;
+  const model = draftModel(draft, service, kind);
+  const baseUrl = (draft.baseUrl.trim() || service.default_base_url || "").replace(/\/+$/, "");
+  if (
+    !model ||
+    Array.from(model).length > 512 ||
+    Array.from(baseUrl).length > 2048 ||
+    !/^https?:\/\/[^/?#@\\\s]+(?:\/[^?#\\\s]*)?$/.test(baseUrl) ||
+    (typeof URL.canParse === "function" && !URL.canParse(baseUrl))
+  )
+    return undefined;
+  const edit = draft.chat;
+  if (edit?.provider === provider.id && edit.model === model && edit.baseUrl === baseUrl)
+    return edit;
+  const saved = settings.providers?.[provider.id]?.chat_options?.find((row) =>
+    sameTarget(row, { baseUrl, model }),
+  );
+  const limit = saved?.max_tokens?.toString();
+  const custom = limit !== undefined && !TOKEN_LIMITS.includes(limit);
+  return {
+    provider: provider.id,
+    baseUrl,
+    model,
+    thinking: saved?.thinking,
+    limit: custom ? "custom" : (limit ?? "auto"),
+    customTokens: custom ? limit : "",
+  };
+}
+
+export function automaticChat(chat: ChatDraft): ChatDraft {
+  return { ...chat, thinking: undefined, limit: "auto", customTokens: "" };
+}
+
+export function chatTokenChoices(t: TFunction) {
+  return [
+    { value: "auto", label: t("engines.chat.auto") },
+    ...TOKEN_LIMITS.map((value) => ({ value, label: value })),
+    { value: "custom", label: t("engines.chat.custom") },
+  ];
+}
+
+export function chatThinkingChoices(modes: ChatThinking[], t: TFunction) {
+  return [
+    { value: "auto" as const, label: t("engines.chat.auto") },
+    ...modes.map((value) => ({ value, label: t(`engines.chat.mode.${value}`) })),
+  ];
+}
+
+/** The local core owns model capabilities. An older answer cannot replace the
+ *  choices of a newly selected model. The provider key never enters this query. */
+export function loadChatThinking(
+  backend: Backend,
+  baseUrl: string,
+  model: string,
+  show: (modes: ChatThinking[]) => void,
+): () => void {
+  let current = true;
+  void backend.chatThinkingOptions({ baseUrl, model }).then(
+    (modes) => {
+      if (current) show(modes);
+    },
+    () => undefined,
+  );
+  return () => {
+    current = false;
+  };
+}
+
+function manualChatLimit(chat: ChatDraft): number | undefined {
+  const input = chat.limit === "custom" ? chat.customTokens.trim() : chat.limit;
+  const limit = Number(input);
+  return /^\d+$/.test(input) && limit >= 256 && limit <= 65536 ? limit : undefined;
+}
+
+/** A hint, separate from validation: the user can keep a small output budget.
+ *  In automatic mode only warn if the core recognizes reasoning controls. */
+export function chatReasoningWarning(chat: ChatDraft, modes: readonly ChatThinking[]): boolean {
+  const limit = manualChatLimit(chat);
+  const mayThink = chat.thinking === undefined ? modes.length > 0 : chat.thinking !== "off";
+  return mayThink && limit !== undefined && limit < 2048;
+}
+
+export function chatDraftIssue(
+  settings: EngineSettings,
+  chat: ChatDraft | undefined,
+  t: TFunction,
+): string | undefined {
+  if (!chat) return undefined;
+  if (chat.limit !== "auto" && manualChatLimit(chat) === undefined)
+    return t("engines.chat.invalidTokens");
+  const rows = settings.providers?.[chat.provider]?.chat_options ?? [];
+  if (
+    (chat.limit !== "auto" || chat.thinking !== undefined) &&
+    rows.length >= 64 &&
+    !rows.some((row) => sameTarget(row, chat))
+  )
+    return t("engines.chat.tooMany");
+  return undefined;
+}
+
+/** Change just this pair. An automatic pair takes up no space. */
+function setChatOptions(current: ProviderSettings, chat: ChatDraft) {
+  const rows = [...(current.chat_options ?? [])];
+  const index = rows.findIndex((row) => sameTarget(row, chat));
+  const limit = manualChatLimit(chat);
+  if (chat.thinking === undefined && limit === undefined) {
+    if (index < 0) return;
+    rows.splice(index, 1);
+  } else {
+    const row: ChatOptions = { base_url: chat.baseUrl, model: chat.model };
+    if (chat.thinking !== undefined) row.thinking = chat.thinking;
+    if (limit !== undefined) row.max_tokens = limit;
+    rows[index < 0 ? rows.length : index] = row;
+  }
+  if (rows.length > 0) current.chat_options = rows;
+  else delete current.chat_options;
+}
+
 /** The draft a card opens with: the user's saved choices (never the presets, which are the
  *  placeholders) and an empty key. */
 export function providerDraft(
@@ -183,13 +343,14 @@ export function providerDraft(
   return draft;
 }
 
-/** Fold one card's draft into the full `EngineSettings` (`settings_set_engines` is all or nothing).
+/** Fold one card's draft into the full `EngineSettings`; `enginePatch` names what it changed.
  *  Empty fields remove the override; a provider left without overrides leaves the map. */
 export function applyProviderDraft(
   settings: EngineSettings,
   provider: ProviderId,
   kind: ServiceKind,
   draft: Pick<ProviderDraft, "model" | "baseUrl" | "api" | "reasoning">,
+  chat?: ChatDraft,
 ): EngineSettings {
   const current: ProviderSettings = { ...settings.providers?.[provider] };
   const model = draft.model.trim();
@@ -200,6 +361,8 @@ export function applyProviderDraft(
   else delete current[modelKey];
   if (url.length > 0) current[urlKey] = url;
   else delete current[urlKey];
+  if (kind === "llm" && draft.api !== "responses" && chat?.provider === provider)
+    setChatOptions(current, chat);
   if (choosesInterface(provider, kind)) {
     // Chat completions is the default and is not written; the effort goes with Responses only.
     if (draft.api === "responses") current.llm_api = "responses";
@@ -456,7 +619,7 @@ export function checkProviderDraft(
     if (issue !== undefined) return issue;
   } else if (provider.key === "required" && !service?.key.set && draft.key.trim().length === 0)
     return t("engines.check.missingKey");
-  const model = draft.model.trim().length > 0 ? draft.model : (service?.model ?? "");
+  const model = service ? draftModel(draft, service, kind) : draft.model;
   if (model.trim().length === 0) return t("engines.check.missingModel");
   return undefined;
 }
@@ -567,6 +730,86 @@ export function providerBadges(
   return out;
 }
 
+/** What a service still needs before it can run, as the field of its form that takes it: the key,
+ *  the address, a model, or, for the on-device provider, a downloaded one. */
+export type MissingField = "key" | "url" | "model" | "local_model";
+
+/** The field to fill in before `service` can serve; `undefined` when it can, or when nothing in its
+ *  form would help (a service this build does not carry). */
+export function missingField(
+  service: Pick<ServiceStatus, "issue"> | undefined,
+): MissingField | undefined {
+  switch (service?.issue) {
+    case "key_missing":
+      return "key";
+    case "url_missing":
+      return "url";
+    case "model_missing":
+      return "model";
+    case "model_not_installed":
+      return "local_model";
+    case "unavailable":
+    case "no_provider":
+    case "builtin_retired":
+    case undefined:
+      return undefined;
+  }
+}
+
+/** Where a provider stands for one service: the one in use, a fallback model's, one the user has
+ *  filled something in for (or that needs nothing), or one never set up. */
+export type ProviderStanding = "in_use" | "listed" | "set_up" | "untouched";
+
+export function providerStanding(
+  provider: ProviderStatus,
+  kind: ServiceKind,
+  settings: EngineSettings,
+): ProviderStanding {
+  const service = provider[kind];
+  if (service?.active === true) return "in_use";
+  const fallback = kind === "asr" ? settings.asr_fallback : settings.llm_fallback;
+  if (fallback?.models.some((m) => m.provider === provider.id) === true) return "listed";
+  const saved = settings.providers?.[provider.id];
+  const filled =
+    kind === "asr"
+      ? [saved?.asr_model, saved?.asr_url]
+      : [saved?.llm_model, saved?.llm_url, saved?.llm_api];
+  // The app's own models need nothing filled in: they are downloaded.
+  return provider.id === "local" ||
+    service?.issue === undefined ||
+    service.key.source === "user" ||
+    filled.some((value) => value !== undefined)
+    ? "set_up"
+    : "untouched";
+}
+
+/** A card's badge: `muted` is plain text, for what asks nothing of the user. */
+export type ProviderCardBadge = { tone: ProviderBadgeTone | "neutral" | "muted"; text: string };
+
+/** What a card among many says of its service: only the provider in use and the fallback models'
+ *  warn about what is missing; one that is set up says it quietly, and one never set up is 未配置. */
+export function providerCardBadges(
+  provider: ProviderStatus,
+  kind: ServiceKind,
+  settings: EngineSettings,
+  t: TFunction = zhT.t,
+): ProviderCardBadge[] {
+  const service = provider[kind];
+  if (service === undefined) return [];
+  const badges = providerBadges(service, t);
+  switch (providerStanding(provider, kind, settings)) {
+    case "in_use":
+    case "listed":
+      return badges;
+    case "set_up":
+      return badges.map((b) => (b.tone === "warn" ? { ...b, tone: "neutral" } : b));
+    case "untouched":
+      return missingField(service) === undefined
+        ? badges.map((b) => (b.tone === "warn" ? { ...b, tone: "muted" } : b))
+        : [{ tone: "muted", text: t("engines.notSetUp") }];
+  }
+}
+
 export const LANGUAGE_CODES = ["", "zh", "en", "yue", "ja", "ko"] as const;
 
 /** Recognition language hints: the auto-detect label is localized, the language names are their own. */
@@ -575,6 +818,52 @@ export function languageOptions(t: TFunction = zhT.t): { value: string; label: s
     value,
     label: value === "" ? t("language.auto") : t(`language.${value}`),
   }));
+}
+
+/** The languages 输出语言 offers (docs/dictation.md §21.7), in the list's order. */
+export const OUTPUT_LANGUAGE_CODES = ["zh", "en", "ja", "ko", "fr", "de", "es"] as const;
+export type OutputLanguageCode = (typeof OUTPUT_LANGUAGE_CODES)[number];
+
+/** An output language's name: the language's own for the listed codes (中文 · zh, English · en),
+ *  跟随原文 for none or `source`, the code itself for anything else the core accepted. */
+export function outputLanguageName(code: string | null | undefined, t: TFunction = zhT.t): string {
+  if (code == null || code === "" || code === OUTPUT_LANGUAGE_SOURCE)
+    return t("engines.outputLanguage.source");
+  for (const known of OUTPUT_LANGUAGE_CODES) if (known === code) return t(`language.${known}`);
+  return code;
+}
+
+/** The same name inside a sentence or a label, without its code: 中文, English. */
+export function outputLanguageShortName(
+  code: string | null | undefined,
+  t: TFunction = zhT.t,
+): string {
+  return outputLanguageName(code, t).split(" · ")[0] ?? "";
+}
+
+/** 输出语言 choices: 跟随原文 (`""`, no setting), then the listed languages, and `current` when the
+ *  settings hold another code (a settings file edited by hand) so the select still shows it. */
+export function outputLanguageOptions(
+  t: TFunction = zhT.t,
+  current = "",
+): { value: string; label: string }[] {
+  const out = [
+    { value: "", label: t("engines.outputLanguage.source") },
+    ...OUTPUT_LANGUAGE_CODES.map((value) => ({ value, label: t(`language.${value}`) })),
+  ];
+  if (current !== "" && current !== OUTPUT_LANGUAGE_SOURCE && !out.some((o) => o.value === current))
+    out.push({ value: current, label: current });
+  return out;
+}
+
+/** `settings` with 输出语言 set to `code` (docs/dictation.md §21.7); `""` or `source` removes the
+ *  key: following the speaker is the default, which the core does not write. */
+export function withOutputLanguage(settings: EngineSettings, code: string): EngineSettings {
+  const { output_language: _old, ...rest } = settings;
+  const clean = code.trim();
+  return clean.length > 0 && clean !== OUTPUT_LANGUAGE_SOURCE
+    ? { ...rest, output_language: clean }
+    : rest;
 }
 
 /** The steps of `provider`'s 配置方法 in the language of `messages` (docs/dictation.md §3.16), in

@@ -5,6 +5,8 @@
 
 use super::{HistoryEntry, OriginKind, Outcome};
 use crate::dictation::TakeKind;
+use crate::scenes::BuiltinScene;
+use voltip_platform::locale::Language;
 
 /// Longest run of characters compared as one piece when counting corrections. Longer texts are cut
 /// into pieces of about this size at the same proportions on both sides, which keeps the count
@@ -15,13 +17,11 @@ pub const CORRECTION_PIECE_CHARS: usize = 2_000;
 /// match never spans two fields.
 const FIELD_SEPARATOR: char = '\u{1f}';
 
-/// Whether an entry counts toward the statistics: dictations only. A voice edit does not, nor a
-/// text or the clipboard a phone sent, nor an imported file (docs/dictation.md §31); a phone's take
-/// (its audio recognised here) does.
+/// Whether an entry counts toward the statistics: dictations, a translation among them. A voice
+/// edit and a question do not, nor a text or the clipboard a phone sent, nor an imported file
+/// (docs/dictation.md §31); a phone's take (its audio recognised here) does.
 pub fn counts_for_stats(entry: &HistoryEntry) -> bool {
-    entry.kind == TakeKind::Dictation
-        && entry.file.is_none()
-        && !matches!(entry.origin.as_ref().map(|o| o.kind), Some(OriginKind::Typed | OriginKind::Clipboard))
+    entry.kind.is_dictated() && entry.file.is_none() && !matches!(entry.origin.as_ref().map(|o| o.kind), Some(OriginKind::Typed | OriginKind::Clipboard))
 }
 
 /// The characters the transcript has (Unicode scalar values).
@@ -52,27 +52,27 @@ pub(super) fn latency_ms(entry: &HistoryEntry) -> u64 {
 /// The entry's kind as its `kind` column stores it.
 pub(super) const fn kind_name(kind: TakeKind) -> &'static str {
     match kind {
-        TakeKind::Dictation => "dictation",
-        TakeKind::Edit => "edit",
-        // Never stored: a home take writes no entry (docs/dictation.md §36).
-        TakeKind::Home => "home",
+        // A home take is never stored (docs/dictation.md §36), but it has its name.
+        TakeKind::Dictation | TakeKind::Edit | TakeKind::Home | TakeKind::Translate | TakeKind::Ask | TakeKind::TranslateSelection => kind.as_str(),
     }
 }
 
 /// How the entry ended, as its `outcome` column stores it: the wire's `outcome.kind`, except that a
 /// paste the insert check found not written (docs/dictation.md §28) is `not_written`, so the
-/// 未插入 filter (`outcome <> 'inserted'`) lists it.
+/// 未写入 filter lists it. An answer (`answered`) was never meant to be written: the filter leaves
+/// it out.
 pub(super) const fn outcome_name(outcome: &Outcome) -> &'static str {
     match outcome {
         Outcome::Inserted { check: Some(crate::dictation::InsertCheck::NotWritten), .. } => "not_written",
         Outcome::Inserted { .. } => "inserted",
         Outcome::Clipboard { .. } => "clipboard",
         Outcome::Failed { .. } => "failed",
+        Outcome::Answered => "answered",
     }
 }
 
 /// The text `history_query` searches: the fields the history page searched when it filtered in the
-/// webview — a built-in scene's name in both languages, the text, the transcript, both models, the
+/// webview — a built-in scene's original Chinese and English names, the text, the transcript, both models, the
 /// application's name and id, the scene's name, the voice edit's instruction and selection — the
 /// processed text (docs/dictation.md §22), the user's correction (§35) and an imported file's name
 /// (§31), each lowercased on its
@@ -109,4 +109,15 @@ pub(super) fn search_text(entry: &HistoryEntry) -> String {
 pub(super) fn search_needle(query: &str) -> Option<String> {
     let q = query.trim();
     (!q.is_empty()).then(|| q.to_lowercase())
+}
+
+/// Other translations are resolved at query time so adding a language also works for rows
+/// already on disk, including a phone's copy. Names indexed by `search_text` need no JSON lookup.
+pub(super) fn additional_scene_matches(needle: &str) -> Vec<&'static str> {
+    BuiltinScene::ALL
+        .into_iter()
+        .filter(|scene| !scene.display_name().contains(needle) && !scene.english_name().to_lowercase().contains(needle))
+        .map(BuiltinScene::as_str)
+        .filter(|id| Language::ALL.iter().any(|lang| lang.scene_name(id).is_some_and(|name| name.to_lowercase().contains(needle))))
+        .collect()
 }

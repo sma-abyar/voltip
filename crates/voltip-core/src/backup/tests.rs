@@ -125,7 +125,7 @@ fn a_backup_carries_every_part_as_stored_and_the_statistics_follow() {
     rich.segments = Some(vec![crate::dictation::Segment { text: "一段".into(), refined: None, start_ms: 0, end_ms: 900 }]);
     rich.processed = Some(Box::new(crate::history::ProcessedText {
         text: "处理后".into(),
-        preset: PresetRef { id: PresetId::Builtin(BuiltinPreset::Notes), name: "要点纪要".into() },
+        preset: PresetRef { id: PresetId::Builtin(BuiltinPreset::Notes), name: "要点整理".into() },
         at_ms: AT + 9,
     }));
     for e in [take(0, AT + 1), rich, phone, edit] {
@@ -164,6 +164,38 @@ fn a_backup_carries_every_part_as_stored_and_the_statistics_follow() {
     assert_eq!(stats(to.path()), stats(from.path()));
     assert_eq!(stats(to.path()).total.count, 2, "the voice edit and the typed text do not count");
     assert_eq!(HistoryReader::new(to.path()).hits().unwrap(), HistoryReader::new(from.path()).hits().unwrap());
+}
+
+/// Issue #299: the backup writer included even a personal LLM's long original selection.
+#[test]
+fn regression_issue_299_manual_and_automatic_backups_omit_only_long_edit_selections() {
+    use crate::dictation::TakeKind;
+    use crate::history::EditRecord;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(dir.path());
+    let edit =
+        |at_ms, selection| HistoryEntry { kind: TakeKind::Edit, edit: Some(EditRecord { instruction: "改成书面语".into(), selection }), ..take(1, at_ms) };
+    let short = edit(AT, "😀".repeat(2000));
+    let long = edit(AT + 1, format!("{}🔒", "字".repeat(2000)));
+    store.push(short.clone(), MAX_ENTRIES).unwrap();
+    store.push(long.clone(), MAX_ENTRIES).unwrap();
+    let db = dir.path().join(HISTORY_DB_FILE_NAME);
+    let manual = dir.path().join("manual.voltip-backup");
+    let data = input(&[], &[], &[], &[]);
+    export(&manual, &db, &data).unwrap();
+    let (auto, _) = auto::write_auto(auto::AutoKind::Weekly, dir.path(), "a7c4198e", &db, &data, auto::local_now()).unwrap();
+    let mut sent = long.clone();
+    sent.edit.as_mut().unwrap().selection.clear();
+    for path in [manual, auto.path] {
+        let file = std::fs::read_to_string(&path).unwrap();
+        assert!(!file.contains('🔒'), "the original selection reached the backup file");
+        let backup = read(&path).unwrap();
+        assert_eq!(backup.history, [sent.clone(), short.clone()]);
+    }
+    assert_eq!(store.get(long.id).unwrap().as_ref(), Some(&long));
+    // Reading an older file never rewrites its history.
+    let old = json!({"format": BACKUP_FORMAT, "version": 1, "history": [long], "counts": {"history": 1}});
+    assert_eq!(parse(&serde_json::to_vec(&old).unwrap()).unwrap().history, [long]);
 }
 
 /// An export goes through `<name>.part` and leaves nothing else behind; a database that is not

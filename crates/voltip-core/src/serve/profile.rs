@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use uuid::Uuid;
+use voltip_platform::locale::Language;
 
 use crate::dictation::ports::{ForegroundApp, RefineContext, RefineHints};
 use crate::engines::ChineseScript;
@@ -85,7 +86,8 @@ pub fn parse_model(model: Option<&str>) -> Result<Profile, ProfileError> {
 }
 
 /// The preset `selector` names: a built-in's wire name, a custom preset's UUID, a custom preset's
-/// name (ASCII case ignored), or a built-in's Chinese or English name.
+/// name (ASCII case ignored), a built-in's label in any interface language, or what a built-in was
+/// called in an earlier version.
 pub fn find_preset(selector: &str, presets: &[CustomPreset]) -> Option<PresetId> {
     let selector = selector.trim();
     if let Some(builtin) = BuiltinPreset::ALL.into_iter().find(|p| p.as_str() == selector) {
@@ -97,11 +99,16 @@ pub fn find_preset(selector: &str, presets: &[CustomPreset]) -> Option<PresetId>
     if let Some(custom) = presets.iter().find(|p| p.name.eq_ignore_ascii_case(selector)) {
         return Some(PresetId::Custom(custom.id));
     }
-    BuiltinPreset::ALL.into_iter().find(|p| p.display_name() == selector || p.english_name().eq_ignore_ascii_case(selector)).map(PresetId::Builtin)
+    BuiltinPreset::ALL
+        .into_iter()
+        .find(|p| Language::ALL.iter().any(|lang| lang.preset_name(p.as_str()).is_some_and(|name| name.eq_ignore_ascii_case(selector))))
+        .or_else(|| BuiltinPreset::from_wire(selector))
+        .or_else(|| BuiltinPreset::from_former_label(selector))
+        .map(PresetId::Builtin)
 }
 
 /// The scene `selector` names in `scenes`: a built-in category's wire name, a scene's UUID, a
-/// user scene's name (ASCII case ignored), or a built-in category's Chinese or English name.
+/// user scene's name (ASCII case ignored), or a built-in category's label in any interface language.
 pub fn find_scene<'a>(selector: &str, scenes: &'a [Scene]) -> Option<&'a Scene> {
     let selector = selector.trim();
     if let Some(scene) = scenes.iter().find(|s| s.builtin.is_some_and(|c| c.as_str() == selector)) {
@@ -113,7 +120,10 @@ pub fn find_scene<'a>(selector: &str, scenes: &'a [Scene]) -> Option<&'a Scene> 
     if let Some(scene) = scenes.iter().find(|s| s.builtin.is_none() && s.name.eq_ignore_ascii_case(selector)) {
         return Some(scene);
     }
-    scenes.iter().find(|s| s.builtin.is_some_and(|c| c.display_name() == selector || c.english_name().eq_ignore_ascii_case(selector)))
+    scenes.iter().find(|s| {
+        s.builtin
+            .is_some_and(|category| Language::ALL.iter().any(|lang| lang.scene_name(category.as_str()).is_some_and(|name| name.eq_ignore_ascii_case(selector))))
+    })
 }
 
 /// The defaults a host starts with (§23.3): the processing every `voltip` request gets, and the
@@ -293,8 +303,14 @@ pub fn resolve_recipe(defaults: &Defaults, profile: &Profile, request_language: 
             window_title: None,
             instruction: overrides.and_then(|o| o.prompt.clone()),
         },
+        // docs/dictation.md §21.7: the scene's output language, else the settings'.
+        output_language: match overrides.and_then(|o| o.output_language.as_deref()) {
+            Some(code) => crate::engines::output_language_code(Some(code)),
+            None => crate::engines::output_language_code(engines.output_language.as_deref()),
+        },
         // The usage record names the local speech service (docs/dictation.md §27).
         origin: Some(crate::usage::UsageOrigin::Serve),
+        reads_as_question: false,
     };
     Ok(Recipe { language, script, refine, preset, scene: scene.map(Scene::to_ref), vocabulary, hints })
 }
@@ -309,14 +325,15 @@ pub struct ModelInfo {
 }
 
 /// Every processing a request can select, each id a `model` value [`parse_model`] and
-/// [`resolve_recipe`] accept as it is: the default, `raw`, every preset and every scene (a
-/// built-in one by its category, which is the same on every machine).
+/// [`resolve_recipe`] accept as it is: the default, `raw`, every preset the interface offers, the
+/// user's own, and every scene (a built-in one by its category, which is the same on every machine).
+/// A built-in preset that is not offered is still accepted.
 pub fn model_list(presets: &[CustomPreset], scenes: &[Scene]) -> Vec<ModelInfo> {
     let mut out = vec![
         ModelInfo { id: MODEL_DEFAULT.to_owned(), name: "默认处理方式".to_owned() },
         ModelInfo { id: format!("{MODEL_PREFIX}{MODEL_RAW}"), name: "不使用 AI 润色".to_owned() },
     ];
-    out.extend(BuiltinPreset::ALL.into_iter().map(|p| ModelInfo { id: format!("{MODEL_PREFIX}preset={}", p.as_str()), name: p.display_name().to_owned() }));
+    out.extend(BuiltinPreset::OFFERED.into_iter().map(|p| ModelInfo { id: format!("{MODEL_PREFIX}preset={}", p.as_str()), name: p.display_name().to_owned() }));
     out.extend(presets.iter().map(|p| ModelInfo { id: format!("{MODEL_PREFIX}preset={}", p.id), name: p.name.clone() }));
     out.extend(scenes.iter().map(|s| match s.builtin {
         Some(category) => ModelInfo { id: format!("{MODEL_PREFIX}scene={}", category.as_str()), name: category.display_name().to_owned() },

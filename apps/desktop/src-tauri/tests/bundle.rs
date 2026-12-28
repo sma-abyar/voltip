@@ -87,10 +87,14 @@ fn macos_bundle_carries_the_dylibs_entitlements_minimum_version_and_microphone_s
     let usage = plist_value(&info, "NSMicrophoneUsageDescription").expect("NSMicrophoneUsageDescription");
     assert!(usage.len() > 20, "{usage}");
     assert!(mac.info_plist.is_none(), "the Info.plist next to tauri.conf.json is picked up without a path");
-    // Localised prompt strings: English and Simplified Chinese, copied into Contents/Resources/.
+    // Every language has its own prompt strings in Contents/Resources/.
     let mut localised: Vec<_> = mac.files.iter().collect();
     localised.sort();
-    assert_eq!(localised.len(), 2, "{localised:?}");
+    assert_eq!(localised.len(), voltip_platform::locale::Language::ALL.len(), "{localised:?}");
+    for lang in voltip_platform::locale::Language::ALL {
+        let path = PathBuf::from(format!("Resources/{}.lproj/InfoPlist.strings", lang.mac_resource()));
+        assert!(mac.files.contains_key(&path), "{path:?}");
+    }
     for (dest, src) in localised {
         assert!(dest.starts_with("Resources") && dest.ends_with("InfoPlist.strings"), "{dest:?}");
         let strings = read(&tauri_dir().join(src));
@@ -100,7 +104,7 @@ fn macos_bundle_carries_the_dylibs_entitlements_minimum_version_and_microphone_s
 
 /// docs/dictation.md §22: recording the computer's sound on macOS goes through a Core Audio process
 /// tap, which TCC allows only with a usage string; like the microphone's it is in `Info.plist` and
-/// localised in both prompt languages.
+/// localised in every prompt language.
 #[test]
 fn macos_bundle_asks_before_recording_the_computers_sound() {
     let mac = merged(Target::MacOS).bundle.macos;
@@ -129,6 +133,18 @@ fn windows_bundle_installs_per_user_refuses_downgrades_and_names_the_webview_mod
     for dll in ["sherpa-onnx-c-api.dll", "onnxruntime.dll", "onnxruntime_providers_shared.dll"] {
         assert_eq!(resources[format!("resources/windows/{dll}")], dll, "{resources}");
     }
+}
+
+/// Without a path of their own the installer and the uninstaller carry NSIS's generic icon.
+#[test]
+fn the_windows_installer_and_uninstaller_carry_the_app_icon() {
+    let config = merged(Target::Windows);
+    let nsis = config.bundle.windows.nsis.as_ref().expect("bundle.windows.nsis");
+    let icon = config.bundle.icon.iter().find(|icon| icon.ends_with(".ico")).expect("an .ico in bundle.icon");
+    for path in [&nsis.installer_icon, &nsis.uninstaller_icon] {
+        assert_eq!(path.as_deref(), Some(Path::new(icon)));
+    }
+    assert!(tauri_dir().join(icon).is_file());
 }
 
 /// docs/dictation.md §9 (user request 2026-10-17): an in-app update showed the installer's window.

@@ -34,18 +34,11 @@ import {
   shortForm,
   snippetParts,
   splitHeardAs,
+  localeFormat,
 } from "@voltip/shared";
 import { type ComponentProps, memo, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import {
-  ActivityIndicator,
-  Icon,
-  IconButton,
-  Switch,
-  Text,
-  TextInput,
-  TouchableRipple,
-} from "react-native-paper";
+import { ActivityIndicator, Icon, Text, TouchableRipple } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Line } from "react-native-svg";
 
@@ -54,8 +47,10 @@ import { useI18n } from "../backend/i18n";
 import { useVocabularyBacktest } from "../hooks/useVocabularyBacktest";
 import { useVocabularyPreview } from "../hooks/useVocabularyPreview";
 import type { AppTheme } from "../theme/themes";
-import { Button } from "../ui/Button";
-import { Hint, Section, Segmented, cardShadow, styles as kit, useAppTheme } from "../ui/kit";
+import { Button, IconButton } from "../ui/Button";
+import { Hint, Section, Segmented, floatShadow, styles as kit, useAppTheme } from "../ui/kit";
+import { TextInput } from "../ui/TextField";
+import { ToggleMark } from "../ui/Toggle";
 import { BottomSheet, sheetColor } from "../ui/Sheet";
 
 // ---- the words ----------------------------------------------------------------------------------
@@ -336,7 +331,7 @@ export function FixBar({
           backgroundColor: sheetColor(theme),
           borderColor: theme.voltip.cardEdge,
         },
-        cardShadow(theme, 12, 32, 0.14),
+        floatShadow(theme, 12, 32, 0.14),
       ]}>
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
         <View style={{ flex: 1, gap: 2, paddingTop: 4 }}>
@@ -715,7 +710,7 @@ function FixForm({
                   {t("rules.editor.caseSensitive")}
                 </Text>
                 <View pointerEvents="none">
-                  <Switch value={caseSensitive} importantForAccessibility="no-hide-descendants" />
+                  <ToggleMark value={caseSensitive} />
                 </View>
               </View>
             </TouchableRipple>
@@ -968,7 +963,11 @@ function StatusBox({
                   <Text
                     accessibilityRole="link"
                     testID={`fix-status-${link}`}
-                    style={{ color: theme.colors.primary, fontWeight: "600" }}
+                    style={{
+                      color: theme.colors.primary,
+                      fontWeight: "600",
+                      textDecorationLine: "underline",
+                    }}
                     onPress={link === "show" ? onToggle : onOpenDictionary}>
                     {linkLabel(link)}
                   </Text>
@@ -993,7 +992,7 @@ function Examples({ examples }: { examples: readonly BacktestExample[] }) {
       {examples.map((e) => {
         const [lead, hit, tail] = snippetParts(e.before, e.after);
         const when = `${formatDateTime(locale, e.at_ms, {
-          month: locale === "zh-CN" ? "long" : "short",
+          month: localeFormat(locale).dateStyle,
           day: "numeric",
         })} ${shortClockLabel(e.at_ms)}`;
         return (
@@ -1009,7 +1008,14 @@ function Examples({ examples }: { examples: readonly BacktestExample[] }) {
             </Text>
             <Text variant="bodySmall">
               {lead}
-              <Text style={{ color: theme.colors.primary, fontWeight: "600" }}>{hit}</Text>
+              <Text
+                style={{
+                  color: theme.colors.onSurface,
+                  backgroundColor: theme.voltip.mark,
+                  fontWeight: "600",
+                }}>
+                {hit}
+              </Text>
               {tail}
             </Text>
           </View>

@@ -44,7 +44,7 @@ pub struct ChangeBatch {
     pub head: u64,
     /// The revision this batch reaches; the next request asks for what follows it.
     pub to: u64,
-    /// Entries written or changed, `segments` left out.
+    /// Entries written or changed, with segments and long edit selections left out.
     pub upserts: Vec<HistoryEntry>,
     /// Entries that left the history.
     pub deletes: Vec<Uuid>,
@@ -196,6 +196,7 @@ pub(super) fn changes_since(conn: &Connection, epoch: Option<Uuid>, since: u64, 
                     continue;
                 };
                 entry.segments = None;
+                entry.omit_long_edit_selection();
                 let mut size = cbor_len(&entry);
                 let shortened = size > MAX_ENTRY_BYTES;
                 if shortened {
@@ -236,6 +237,7 @@ pub fn bounded(entry: &HistoryEntry) -> HistoryEntry {
             Outcome::Inserted { via, check } => Outcome::Inserted { via: *via, check: *check },
             Outcome::Clipboard { reason, code } => Outcome::Clipboard { reason: short(reason), code: *code },
             Outcome::Failed { reason } => Outcome::Failed { reason: short(reason) },
+            Outcome::Answered => Outcome::Answered,
         },
         segments: None,
         live_error: entry.live_error.as_deref().map(short),
@@ -244,6 +246,8 @@ pub fn bounded(entry: &HistoryEntry) -> HistoryEntry {
         app: entry.app.as_ref().map(|a| AppRef { id: short(&a.id), name: short(&a.name) }),
         scene: entry.scene.as_ref().map(|s| SceneRef { id: s.id, name: short(&s.name), builtin: s.builtin }),
         preset: entry.preset.as_ref().map(|p| PresetRef { id: p.id, name: short(&p.name) }),
+        // §21.7: a short code that keeps the phone from learning from a translation.
+        output_language: entry.output_language.as_deref().map(short),
         origin: entry.origin.as_ref().map(|o| EntryOrigin { device: short(&o.device), kind: o.kind }),
         processed: entry
             .processed
@@ -285,6 +289,7 @@ fn shallow(entry: &HistoryEntry) -> HistoryEntry {
         app: None,
         scene: None,
         preset: None,
+        output_language: None,
         origin: None,
         processed: None,
         corrected: None,

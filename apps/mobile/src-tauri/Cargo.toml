@@ -17,7 +17,7 @@ name = "voltip_mobile_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "=2.7.4", features = [] }
+tauri-build = { version = "=2.7.6", features = [] }
 
 [dependencies]
 directories.workspace = true
@@ -26,12 +26,11 @@ serde_json.workspace = true
 tauri = { version = "=2.12.5", default-features = false, features = ["wry"] }
 tauri-plugin-barcode-scanner = "=2.5.3"
 # Key pages and the repository in the browser (Android `ACTION_VIEW`), as the desktop opens them.
-tauri-plugin-opener = "=2.7.2"
+tauri-plugin-opener = "=2.7.3"
 # Updates outside Google Play (docs/dictation.md §20.9): GitHub's latest-release API.
 reqwest.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 uuid.workspace = true
 # The phone as the desktop's microphone (docs/dictation.md §20): cpal (AAudio on Android).
 voltip-audio.workspace = true
@@ -40,6 +39,8 @@ voltip-cloud.workspace = true
 # The proxy every connection follows (docs/dictation.md §24).
 voltip-net.workspace = true
 voltip-core.workspace = true
+# The log the app keeps on the phone (docs/feedback.md 「运行日志」).
+voltip-logs.workspace = true
 voltip-identity = { workspace = true, features = ["android-keystore"] }
 # Wire types of the platform queries (docs/dictation.md §15); the phone answers `not_applicable`.
 voltip-platform = { path = "../../../crates/voltip-platform" }

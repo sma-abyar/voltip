@@ -77,7 +77,7 @@ describe("Phone as microphone (docs/dictation.md §20)", () => {
     expect(within(card).getByTestId("phone-mic-state")).toHaveTextContent("电脑正在识别…");
     await advance(MOCK_ASR_MS + MOCK_REFINE_MS);
     expect(within(card).getByTestId("phone-mic-state")).toHaveTextContent(
-      `已插入电脑：${MOCK_DICTATION_TEXT}`,
+      `已写入电脑：${MOCK_DICTATION_TEXT}`,
     );
     expect(within(card).queryByTestId("phone-mic-codec")).toBeNull();
     expect(backend.peek().phone_take?.device).toBe(desktops("online")[0]?.device.public_key);
@@ -128,8 +128,9 @@ describe("Phone as microphone (docs/dictation.md §20)", () => {
     await advance(0);
     expect(screen.getByTestId("phone-mic-state")).toHaveTextContent("已取消");
     // Press and release at once: the stop waits for the start and reaches the same take.
-    fireEvent.pointerDown(hold, { pointerId: 2, clientX: 10, clientY: 10 });
-    fireEvent.pointerUp(hold, { pointerId: 2, clientX: 10, clientY: 10 });
+    // jsdom 31 implements pointer capture for its single active mouse pointer (id 1).
+    fireEvent.pointerDown(hold, { pointerId: 1, clientX: 10, clientY: 10 });
+    fireEvent.pointerUp(hold, { pointerId: 1, clientX: 10, clientY: 10 });
     await advance(0);
     const take = backend.peek().phone_take;
     expect(take?.take).toBe(2);
@@ -254,9 +255,9 @@ describe("Phone as microphone (docs/dictation.md §20)", () => {
     await advance(0);
     expect(backend.peek().phone_take?.state.state).toBe("processing");
     await advance(MOCK_ASR_MS + MOCK_REFINE_MS);
-    fireEvent.pointerDown(hold, { pointerId: 3 });
+    fireEvent.pointerDown(hold, { pointerId: 1 });
     await advance(0);
-    fireEvent.pointerCancel(hold, { pointerId: 3 });
+    fireEvent.pointerCancel(hold, { pointerId: 1 });
     await advance(0);
     expect(backend.peek().phone_take?.state.state).toBe("cancelled");
   });
@@ -367,7 +368,7 @@ describe("Phone as microphone (docs/dictation.md §20)", () => {
 });
 
 describe("the built-in AI polish service's notice on the phone (docs/dictation.md §3.6)", () => {
-  it("shows under the talk card on the first screen and leads to AI 模型", async () => {
+  it("shows under the talk card on the first screen and leads to 润色与问答模型", async () => {
     const { backend } = renderApp();
     await screen.findByTestId("phone-mic");
     expect(screen.queryByTestId("refine-notice")).toBeNull();
@@ -375,7 +376,7 @@ describe("the built-in AI polish service's notice on the phone (docs/dictation.m
       backend.simulateRefineNotice("rate_limited");
     });
     expect(await screen.findByText("内置 AI 润色服务当前繁忙")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "打开 AI 模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开 AI 与模型" }));
     expect(await screen.findByTestId("phone-ai")).toBeInTheDocument();
     backend.destroy();
   });

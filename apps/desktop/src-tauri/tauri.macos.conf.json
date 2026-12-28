@@ -5,14 +5,17 @@
       {
         "label": "main",
         "title": "Voltip",
-        "width": 1152,
-        "height": 720,
+        "width": 1280,
+        "height": 900,
         "minWidth": 960,
         "minHeight": 600,
         "decorations": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 32, "y": 42 }
+        "trafficLightPosition": {
+          "x": 32,
+          "y": 42
+        }
       }
     ]
   },
@@ -27,8 +30,9 @@
       "signingIdentity": "-",
       "hardenedRuntime": false,
       "files": {
-        "Resources/en.lproj/InfoPlist.strings": "./macos/en.lproj/InfoPlist.strings",
-        "Resources/zh-Hans.lproj/InfoPlist.strings": "./macos/zh-Hans.lproj/InfoPlist.strings"
+        "Resources/zh-Hans.lproj/InfoPlist.strings": "./macos/zh-Hans.lproj/InfoPlist.strings",
+        "Resources/zh-Hant.lproj/InfoPlist.strings": "./macos/zh-Hant.lproj/InfoPlist.strings",
+        "Resources/en.lproj/InfoPlist.strings": "./macos/en.lproj/InfoPlist.strings"
       }
     }
   }

@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use voltip_core::CancelToken;
 
+use crate::logged::last_name;
 use crate::model::Model;
 use crate::store::{DISK_HEADROOM, IDLE, IMPORTING, MOVING, ModelStore, StoreError, model_installed, sync_dir};
 
@@ -51,6 +52,33 @@ enum Done {
     Renamed { src: PathBuf, dst: PathBuf },
     /// `dst` is a copy; its original is still there.
     Copied { dst: PathBuf },
+}
+
+/// Why the folders were not brought over: what the interface says, and what the log says of it.
+/// The interface's words name folders; the log names the step, the model and the system's error.
+struct Failure {
+    told: StoreError,
+    step: &'static str,
+    model: &'static str,
+    kind: Option<std::io::ErrorKind>,
+}
+
+impl Failure {
+    fn of(step: &'static str, told: StoreError) -> Self {
+        Self { told, step, model: "", kind: None }
+    }
+
+    fn io(step: &'static str, error: &std::io::Error, words: String) -> Self {
+        Self { kind: Some(error.kind()), ..Self::of(step, StoreError::Move(words)) }
+    }
+
+    fn reading(error: std::io::Error) -> Self {
+        Self { kind: Some(error.kind()), ..Self::of("read a folder", error.into()) }
+    }
+
+    fn cancelled() -> Self {
+        Self::of("cancelled", StoreError::Cancelled)
+    }
 }
 
 /// Holds the store's background slot for a move; frees it when dropped.
@@ -113,18 +141,18 @@ impl ModelStore {
         let mut moved = 0;
         progress(moved, total);
         let outcome = self.carry(&items, same_fs, to, &mut done, &mut doomed, &mut moved, &mut total, progress, cancel);
-        if let Err(e) = outcome {
+        if let Err(Failure { told, step, model, kind }) = outcome {
             undo(&done);
-            tracing::info!(error = %e, "moving the models failed; everything is back where it was");
-            return Err(e);
+            tracing::info!(step, model, kind = kind.map(tracing::field::debug), "moving the models failed; everything is back where it was");
+            return Err(told);
         }
         if let Err(e) = commit(to, &doomed) {
             undo(&done);
-            tracing::warn!(error = %e, "the models' new location could not be saved; the move was undone");
+            tracing::warn!("the models' new location could not be saved; the move was undone");
             return Err(StoreError::Move(format!("无法保存模型的新位置：{e}")));
         }
         self.root.set(to);
-        tracing::info!(from = %from.display(), to = %to.display(), models = items.len(), "models moved");
+        tracing::info!(models = items.len(), copied_bytes = moved, "models moved");
         let leftovers: Vec<PathBuf> = doomed.into_iter().filter(|dir| !remove_tree(dir)).collect();
         Ok(leftovers)
     }
@@ -258,10 +286,14 @@ impl ModelStore {
         total: &mut u64,
         progress: &dyn Fn(u64, u64),
         cancel: &CancelToken,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), Failure> {
         for item in items {
+            // The catalogue id is a fixed, safe log label; an imported folder's name is the
+            // user's own, so it never reaches a log line (docs/dictation.md, log privacy).
+            let label = self.catalogue.iter().find(|e| e.id == item.id).map(|e| e.id).unwrap_or("imported");
+            let of_item = |failure: Failure| Failure { model: label, ..failure };
             if cancel.is_cancelled() {
-                return Err(StoreError::Cancelled);
+                return Err(of_item(Failure::cancelled()));
             }
             if same_fs {
                 match std::fs::rename(&item.src, &item.dst) {
@@ -272,8 +304,8 @@ impl ModelStore {
                     }
                     Err(e) => {
                         // A file in it may be in use (Windows); a copy reads it all the same.
-                        tracing::info!(model = %item.id, error = %e, "a model folder did not rename; copying it instead");
-                        self.check_move_space(to, item.bytes)?;
+                        tracing::info!(model = label, error = %e, "a model folder did not rename; copying it instead");
+                        self.check_move_space(to, item.bytes).map_err(|told| of_item(Failure::of("check the free space", told)))?;
                         *total += item.bytes;
                         progress(*moved, *total);
                     }
@@ -281,11 +313,11 @@ impl ModelStore {
             }
             if let Err(e) = copy_tree(&item.src, &item.staging, moved, *total, progress, cancel).and_then(|()| check_copy(item)) {
                 remove_tree(&item.staging);
-                return Err(e);
+                return Err(of_item(e));
             }
             std::fs::rename(&item.staging, &item.dst).map_err(|e| {
                 remove_tree(&item.staging);
-                StoreError::Move(format!("无法完成 {} 的移动：{e}", item.dst.display()))
+                of_item(Failure::io("name the copy", &e, format!("无法完成 {} 的移动：{e}", item.dst.display())))
             })?;
             sync_dir(Some(to));
             done.push(Done::Copied { dst: item.dst.clone() });
@@ -336,7 +368,7 @@ fn undo(done: &[Done]) {
         match step {
             Done::Renamed { src, dst } => {
                 if let Err(e) = std::fs::rename(dst, src) {
-                    tracing::error!(from = %dst.display(), to = %src.display(), error = %e, "a moved model folder could not be put back");
+                    tracing::error!(model = %last_name(src), error = %e, "a moved model folder could not be put back");
                 }
             }
             Done::Copied { dst } => {
@@ -348,12 +380,12 @@ fn undo(done: &[Done]) {
 
 /// Copy the folder `src` to `dst` (which must not exist), file by file, every file flushed to
 /// the disk; `moved` counts the bytes copied.
-fn copy_tree(src: &Path, dst: &Path, moved: &mut u64, total: u64, progress: &dyn Fn(u64, u64), cancel: &CancelToken) -> Result<(), StoreError> {
-    std::fs::create_dir(dst).map_err(|e| StoreError::Move(format!("无法创建文件夹 {}：{e}", dst.display())))?;
-    for entry in std::fs::read_dir(src)? {
-        let entry = entry?;
+fn copy_tree(src: &Path, dst: &Path, moved: &mut u64, total: u64, progress: &dyn Fn(u64, u64), cancel: &CancelToken) -> Result<(), Failure> {
+    std::fs::create_dir(dst).map_err(|e| Failure::io("create the copy", &e, format!("无法创建文件夹 {}：{e}", dst.display())))?;
+    for entry in std::fs::read_dir(src).map_err(Failure::reading)? {
+        let entry = entry.map_err(Failure::reading)?;
         let (from, to) = (entry.path(), dst.join(entry.file_name()));
-        if std::fs::metadata(&from)?.is_dir() {
+        if std::fs::metadata(&from).map_err(Failure::reading)?.is_dir() {
             copy_tree(&from, &to, moved, total, progress, cancel)?;
         } else {
             copy_file(&from, &to, moved, total, progress, cancel)?;
@@ -363,8 +395,8 @@ fn copy_tree(src: &Path, dst: &Path, moved: &mut u64, total: u64, progress: &dyn
     Ok(())
 }
 
-fn copy_file(from: &Path, to: &Path, moved: &mut u64, total: u64, progress: &dyn Fn(u64, u64), cancel: &CancelToken) -> Result<(), StoreError> {
-    let failed = |e: std::io::Error| StoreError::Move(format!("复制 {} 失败：{e}", from.display()));
+fn copy_file(from: &Path, to: &Path, moved: &mut u64, total: u64, progress: &dyn Fn(u64, u64), cancel: &CancelToken) -> Result<(), Failure> {
+    let failed = |e: std::io::Error| Failure::io("copy a file", &e, format!("复制 {} 失败：{e}", from.display()));
     let mut input = std::fs::File::open(from).map_err(failed)?;
     let expected = input.metadata().map_err(failed)?.len();
     let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(to).map_err(failed)?;
@@ -372,7 +404,7 @@ fn copy_file(from: &Path, to: &Path, moved: &mut u64, total: u64, progress: &dyn
     let mut copied = 0u64;
     loop {
         if cancel.is_cancelled() {
-            return Err(StoreError::Cancelled);
+            return Err(Failure::cancelled());
         }
         let n = input.read(&mut buf).map_err(failed)?;
         if n == 0 {
@@ -385,22 +417,22 @@ fn copy_file(from: &Path, to: &Path, moved: &mut u64, total: u64, progress: &dyn
     }
     output.sync_all().map_err(failed)?;
     if copied != expected || output.metadata().map_err(failed)?.len() != expected {
-        return Err(StoreError::Move(format!("复制 {} 后大小不一致", from.display())));
+        return Err(Failure::of("compare the sizes", StoreError::Move(format!("复制 {} 后大小不一致", from.display()))));
     }
     Ok(())
 }
 
 /// The copy holds as many bytes as the original, and a complete model is still complete.
-fn check_copy(item: &Item) -> Result<(), StoreError> {
-    let copied = tree_size(&item.staging)?;
+fn check_copy(item: &Item) -> Result<(), Failure> {
+    let copied = tree_size(&item.staging).map_err(Failure::reading)?;
     if copied != item.bytes || (model_installed(&item.src, &item.model) && !model_installed(&item.staging, &item.model)) {
-        return Err(StoreError::Move(format!("复制 {} 后检查未通过", item.src.display())));
+        return Err(Failure::of("check the copy", StoreError::Move(format!("复制 {} 后检查未通过", item.src.display()))));
     }
     Ok(())
 }
 
 /// Bytes of every file under `dir`.
-fn tree_size(dir: &Path) -> Result<u64, StoreError> {
+fn tree_size(dir: &Path) -> std::io::Result<u64> {
     let mut bytes = 0;
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
@@ -420,7 +452,7 @@ fn remove_tree(dir: &Path) -> bool {
         Ok(()) => true,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
         Err(e) => {
-            tracing::warn!(dir = %dir.display(), error = %e, "a model folder could not be deleted yet");
+            tracing::warn!(folder = %last_name(dir), error = %e, "a model folder could not be deleted yet");
             false
         }
     }

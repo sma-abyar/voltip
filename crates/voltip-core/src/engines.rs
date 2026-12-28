@@ -16,6 +16,22 @@ use crate::presets::PresetId;
 pub use crate::providers::{AsrProtocol, GlossaryRoute, KeyPolicy, LlmApi, ProviderId, ReasoningEffort, ServiceKind};
 use crate::providers::{PROVIDERS, SiteId, key_entry};
 
+/// The interface's page of the models named `$tab`, as a message sends the user to it: on a
+/// computer a tab of 「AI 与模型」 in the sidebar, on a phone a page under 设置 › AI 与模型.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+macro_rules! models_page {
+    ($tab:literal) => {
+        concat!("「AI 与模型」的「", $tab, "」页")
+    };
+}
+#[cfg(any(target_os = "android", target_os = "ios"))]
+macro_rules! models_page {
+    ($tab:literal) => {
+        concat!("「设置 › AI 与模型」的「", $tab, "」页")
+    };
+}
+pub(crate) use models_page;
+
 /// The built-in recognition model's name when the build names none (`VOLTIP_ASR_MODEL`).
 pub const DEFAULT_ASR_MODEL: &str = "Qwen/Qwen3-ASR-1.7B";
 /// The built-in clean-up model's name when the build names none (`VOLTIP_REFINE_MODEL`).
@@ -227,6 +243,70 @@ pub enum LocalDevice {
 /// Most inference threads a setting may ask for.
 pub const MAX_LOCAL_THREADS: u16 = 256;
 
+/// Manual controls for a Chat Completions model. An absent choice uses Voltip's
+/// automatic policy. ProviderDefault omits the control even for known models.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatThinking {
+    /// Send no reasoning controls.
+    ProviderDefault,
+    /// Disable reasoning.
+    Off,
+    /// Enable reasoning at the provider's default strength.
+    On,
+    /// Low reasoning effort.
+    Low,
+    /// Medium reasoning effort.
+    Medium,
+    /// High reasoning effort.
+    High,
+    /// Maximum reasoning effort.
+    Max,
+}
+
+/// Overrides belong to one model at one endpoint inside a provider's Chat interface.
+/// Responses keeps its own reasoning settings.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatOptions {
+    /// Effective base URL, without trailing slashes or credentials.
+    pub base_url: String,
+    /// Exact model ID, including any vendor prefix.
+    pub model: String,
+    /// Manual reasoning choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ChatThinking>,
+    /// Requested total output budget, including reasoning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+}
+
+impl std::fmt::Debug for ChatOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatOptions").field("thinking", &self.thinking).field("max_tokens", &self.max_tokens).finish_non_exhaustive()
+    }
+}
+
+impl ChatOptions {
+    fn valid(&self) -> bool {
+        let base = &self.base_url;
+        !self.model.is_empty()
+            && self.model.trim() == self.model
+            && self.model.chars().count() <= 512
+            && base.chars().count() <= 2048
+            && base.trim().trim_end_matches('/') == base
+            && url::Url::parse(base).is_ok_and(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && url.host_str().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.query().is_none()
+                    && url.fragment().is_none()
+            })
+            && (self.thinking.is_some() || self.max_tokens.is_some())
+            && self.max_tokens.is_none_or(|n| (256..=65536).contains(&n))
+    }
+}
+
 /// One provider's choices (`EngineSettings.providers`); every `None` means the catalogue preset.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -250,9 +330,23 @@ pub struct ProviderSettings {
     /// The custom provider's reasoning effort for the Responses interface; `None` sends none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub llm_reasoning: Option<ReasoningEffort>,
+    /// Per-endpoint and per-model controls, only for personal Chat Completions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chat_options: Vec<ChatOptions>,
 }
 
 impl ProviderSettings {
+    pub(crate) fn valid_chat_options(&self, provider: ProviderId) -> bool {
+        if self.chat_options.is_empty() {
+            return true;
+        }
+        if provider == ProviderId::Builtin || !provider.spec().offers(ServiceKind::Llm) || self.chat_options.len() > 64 {
+            return false;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        self.chat_options.iter().all(|o| o.valid() && seen.insert((&o.base_url, &o.model)))
+    }
+
     /// The model chosen for `kind`, trimmed; `None` when blank.
     pub fn model(&self, kind: ServiceKind) -> Option<&str> {
         let value = match kind {
@@ -373,6 +467,12 @@ pub struct EngineSettings {
     pub vad_trim: bool,
     /// Script the recogniser's Chinese is normalised to (docs/dictation.md §17); every engine.
     pub chinese_script: ChineseScript,
+    /// 输出语言 (docs/dictation.md §21.7): the language the clean-up writes every take in, as a
+    /// language code (`en`, `ja`), whatever was spoken; a scene may override it. `None` (the
+    /// default, not written) keeps the speaker's language, and so does `source`. Takes the clean-up
+    /// does not run on are never translated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_language: Option<String>,
     /// Injection route.
     pub inject: InjectMode,
     /// What the clipboard holds after a paste (docs/dictation.md §14.3).
@@ -408,6 +508,14 @@ pub struct EngineSettings {
     /// The clean-up (and voice edit) models to try after the selected one runs out of quota.
     #[serde(skip_serializing_if = "FallbackSettings::is_default")]
     pub llm_fallback: FallbackSettings,
+}
+
+/// An output language setting as the takes use it (docs/dictation.md §21.7): the cleaned,
+/// lower-case code, `None` for the speaker's own language (none, blank, `source`) and for a value
+/// that is not a language code (a settings file edited by hand; `SetEngines` refuses one).
+pub fn output_language_code(raw: Option<&str>) -> Option<String> {
+    let code = crate::scenes::clean_output_language(raw?).ok()??;
+    (code != crate::scenes::OUTPUT_LANGUAGE_SOURCE).then_some(code)
 }
 
 /// The key files written before docs/dictation.md §11.10 hold the one 实时预览 switch under.
@@ -455,6 +563,7 @@ impl Default for EngineSettings {
             output_mode: OutputMode::WholeTake,
             vad_trim: false,
             chinese_script: ChineseScript::Simplified,
+            output_language: None,
             inject: InjectMode::Paste,
             clipboard_after: ClipboardAfter::Restore,
             switched_window: SwitchedWindow::CopyOnly,
@@ -569,6 +678,19 @@ impl BuiltIn {
             ServiceKind::Asr => self.asr_url.is_some(),
             ServiceKind::Llm => self.refine_url.is_some(),
         }
+    }
+
+    /// These services without the clean-up: what is left once it has closed (docs/dictation.md
+    /// §3.19), the same as in a build that never carried it.
+    pub const fn without_refine(self) -> Self {
+        Self { refine_url: None, refine_api_key: None, refine_model: DEFAULT_REFINE_MODEL, ..self }
+    }
+
+    /// The built-in recognition is there and no built-in clean-up: it has closed, or the build
+    /// carries the recognition alone (docs/dictation.md §3.19). A build without any built-in service
+    /// never had one to stop.
+    pub fn refine_retired(&self) -> bool {
+        self.offers(ServiceKind::Asr) && !self.offers(ServiceKind::Llm)
     }
 
     /// The models the built-in `kind` service offers, the default first: the build's variable may
@@ -734,6 +856,10 @@ pub struct RemoteService {
     pub api: LlmApi,
     /// The Responses interface's reasoning effort, when set.
     pub reasoning: Option<ReasoningEffort>,
+    /// Explicit reasoning policy on this Chat endpoint.
+    pub chat_thinking: Option<ChatThinking>,
+    /// Final Chat output limit on this model.
+    pub max_tokens: Option<u32>,
 }
 
 impl std::fmt::Debug for RemoteService {
@@ -763,6 +889,9 @@ pub enum EngineIssue {
     ModelNotInstalled,
     /// Clean-up has no provider (the default in a build without the built-in service).
     NoProvider,
+    /// The built-in clean-up is selected (or listed as a fallback model) and this build no longer
+    /// carries it ([`BuiltIn::refine_retired`], docs/dictation.md §3.19). The settings keep the choice.
+    BuiltinRetired,
 }
 
 impl EngineIssue {
@@ -772,11 +901,17 @@ impl EngineIssue {
         match (self, kind) {
             (Self::Unavailable, ServiceKind::Asr) => "此服务商不提供语音识别",
             (Self::Unavailable, ServiceKind::Llm) => "此服务商不提供 AI 润色",
-            (Self::KeyMissing, _) => "服务商缺少 API 密钥（在「语音模型」或「AI 模型」页填写）",
-            (Self::UrlMissing, _) => "自定义接口缺少接口地址（在「语音模型」或「AI 模型」页填写）",
-            (Self::ModelMissing, _) => "未选择模型（在「语音模型」或「AI 模型」页选择）",
+            (Self::KeyMissing, ServiceKind::Asr) => concat!("服务商缺少 API 密钥（在", models_page!("语音模型"), "填写）"),
+            (Self::KeyMissing, ServiceKind::Llm) => concat!("服务商缺少 API 密钥（在", models_page!("润色与问答模型"), "填写）"),
+            (Self::UrlMissing, ServiceKind::Asr) => concat!("自定义接口缺少接口地址（在", models_page!("语音模型"), "填写）"),
+            (Self::UrlMissing, ServiceKind::Llm) => concat!("自定义接口缺少接口地址（在", models_page!("润色与问答模型"), "填写）"),
+            (Self::ModelMissing, ServiceKind::Asr) => concat!("未选择模型（在", models_page!("语音模型"), "选择）"),
+            (Self::ModelMissing, ServiceKind::Llm) => concat!("未选择模型（在", models_page!("润色与问答模型"), "选择）"),
             (Self::ModelNotInstalled, _) => "本地模型未下载",
-            (Self::NoProvider, _) => "未选择 AI 润色服务商",
+            (Self::NoProvider, _) => concat!("尚未配置 AI 服务。请在", models_page!("润色与问答模型"), "添加并设为当前"),
+            (Self::BuiltinRetired, _) => {
+                concat!("内置 AI 润色已停止提供，语音识别不受影响。请在", models_page!("润色与问答模型"), "添加自己的 AI 服务并设为当前")
+            }
         }
     }
 }
@@ -820,7 +955,12 @@ pub struct ResolvedEngines {
     pub vad_trim: bool,
     /// `EngineSettings.chinese_script`.
     pub chinese_script: ChineseScript,
-    /// The library's preview-only model (`capabilities` contains `streaming`), whatever the provider;
+    /// `EngineSettings.output_language` as a lower-case code ([`output_language_code`]); `None`
+    /// keeps the speaker's language.
+    pub output_language: Option<String>,
+    /// The library's preview-only streaming model (streams without going offline), whatever the
+    /// provider, for the secondary local preview; a model that also recognises whole takes is
+    /// the selected model itself, never this one;
     /// `None` when the library has none (or there is no library).
     pub streaming_model: Option<LocalModelRef>,
     /// The built-in recognition is in use and previews by decoding again
@@ -1082,6 +1222,10 @@ fn fallback_plan(
             }
             let row = match service_target_for(entry.provider, kind, asked, settings, secrets, built_in) {
                 Err((issue, model)) => {
+                    // docs/dictation.md §3.19: the row says the service stopped, not that this
+                    // provider never offered it.
+                    let stopped = kind == ServiceKind::Llm && entry.provider == ProviderId::Builtin && built_in.refine_retired();
+                    let issue = if stopped { EngineIssue::BuiltinRetired } else { issue };
                     FallbackRow { provider: entry.provider, model: asked.map_or(model, str::to_owned), state: FallbackRowState::Issue(issue) }
                 }
                 Ok(remote) => {
@@ -1138,7 +1282,7 @@ impl ResolvedEngines {
             provider => Some(provider),
         };
         let (refine, refine_issue, refine_model) = match llm_provider {
-            None => (None, Some(EngineIssue::NoProvider), String::new()),
+            None => (None, Some(if built_in.refine_retired() { EngineIssue::BuiltinRetired } else { EngineIssue::NoProvider }), String::new()),
             Some(provider) => match service_target(provider, ServiceKind::Llm, settings, secrets, built_in) {
                 Ok(remote) => {
                     let model = remote.model.clone();
@@ -1186,6 +1330,7 @@ impl ResolvedEngines {
             output_mode: settings.output_mode,
             vad_trim: settings.vad_trim,
             chinese_script: settings.chinese_script,
+            output_language: output_language_code(settings.output_language.as_deref()),
             streaming_model,
             cloud_preview,
             asr_streams,
@@ -1463,7 +1608,11 @@ fn service_target_for(
         _ => LlmApi::ChatCompletions,
     };
     let reasoning = if api == LlmApi::Responses { choice.and_then(|c| c.llm_reasoning) } else { None };
-    Ok(RemoteService { url, model, key, api, reasoning })
+    // Resolve after selecting the model, including a one-off retry or a fallback.
+    let chat = choice
+        .filter(|_| kind == ServiceKind::Llm && api == LlmApi::ChatCompletions)
+        .and_then(|c| c.chat_options.iter().find(|o| o.model == model && o.base_url == url.trim_end_matches('/') && o.valid()));
+    Ok(RemoteService { url, model, key, api, reasoning, chat_thinking: chat.and_then(|o| o.thinking), max_tokens: chat.and_then(|o| o.max_tokens) })
 }
 
 fn provider_statuses(
@@ -2131,6 +2280,76 @@ mod tests {
         assert!(!r.status().asr_ready);
     }
 
+    /// docs/dictation.md §3.19: a build that carries the built-in recognition and no built-in
+    /// clean-up says the clean-up stopped, not that no provider was chosen; recognition is untouched,
+    /// and the settings keep what they hold.
+    #[test]
+    fn a_build_whose_built_in_clean_up_stopped_says_so_and_keeps_recognising() {
+        let retired = BuiltIn { refine_url: None, refine_api_key: None, ..BUILT };
+        assert!(retired.refine_retired());
+        assert!(!BUILT.refine_retired(), "a self-built app that carries its own clean-up");
+        assert!(!BuiltIn::EMPTY.refine_retired(), "a source build never had one to stop");
+        assert!(!BuiltIn { refine_url: BUILT.refine_url, ..BuiltIn::EMPTY }.refine_retired());
+
+        let settings = EngineSettings::default();
+        let r = ResolvedEngines::resolve(&settings, &UserSecrets::default(), &retired);
+        assert_eq!((r.llm_provider, r.refine_issue), (None, Some(EngineIssue::BuiltinRetired)));
+        assert!(r.refine.is_none() && r.refine_enabled, "the switch stays as it was");
+        assert_eq!((r.asr_provider, r.asr_issue), (ProviderId::Builtin, None));
+        let st = r.status();
+        assert!(st.asr_ready && !st.refine_ready);
+        let builtin = st.providers.iter().find(|p| p.id == ProviderId::Builtin).unwrap();
+        assert!(builtin.asr.is_some() && builtin.llm.is_none(), "no built-in clean-up card");
+        assert_eq!(serde_json::to_value(&st).unwrap()["refine_issue"], "builtin_retired");
+        assert!(EngineIssue::BuiltinRetired.message(ServiceKind::Llm).contains("「AI 与模型」的「润色与问答模型」页"));
+
+        // A provider of the user's own is used as before, whatever the build carries.
+        let mut secrets = UserSecrets::default();
+        secrets.set(ProviderId::Groq, ServiceKind::Llm, Some("gsk_mine".into()));
+        let own = EngineSettings { llm_provider: ProviderId::Groq, ..EngineSettings::default() };
+        let r = ResolvedEngines::resolve(&own, &secrets, &retired);
+        assert_eq!((r.llm_provider, r.refine_issue), (Some(ProviderId::Groq), None));
+        let without_key = ResolvedEngines::resolve(&own, &UserSecrets::default(), &retired);
+        assert_eq!(without_key.refine_issue, Some(EngineIssue::KeyMissing), "its own problem, not the built-in service's");
+        // A key stored for it changes nothing by itself: the selection stays the user's.
+        let r = ResolvedEngines::resolve(&EngineSettings::default(), &secrets, &retired);
+        assert_eq!((r.llm_provider, r.refine_issue), (None, Some(EngineIssue::BuiltinRetired)));
+    }
+
+    /// docs/dictation.md §3.19: the built-in clean-up in the fallback list reads as stopped and is
+    /// passed over; the rows keep their order and the chain its conditions.
+    #[test]
+    fn a_stopped_built_in_clean_up_in_the_fallback_list_is_named_and_skipped() {
+        let retired = BuiltIn { refine_url: None, refine_api_key: None, ..BUILT };
+        let mut secrets = UserSecrets::default();
+        secrets.set(ProviderId::Groq, ServiceKind::Llm, Some("gsk_mine".into()));
+        secrets.set(ProviderId::Openai, ServiceKind::Llm, Some("sk-mine".into()));
+        let models = vec![fallback_entry(ProviderId::Builtin, ""), fallback_entry(ProviderId::Openai, "gpt-5-mini"), fallback_entry(ProviderId::Local, "x")];
+        let settings = EngineSettings {
+            llm_provider: ProviderId::Groq,
+            llm_fallback: FallbackSettings { enabled: true, on_outage: false, models },
+            ..EngineSettings::default()
+        };
+        let r = ResolvedEngines::resolve(&settings, &secrets, &retired);
+        let plan = &r.refine_fallback;
+        assert!(plan.in_use);
+        assert_eq!(plan.rows.iter().map(|row| row.provider).collect::<Vec<_>>(), [ProviderId::Builtin, ProviderId::Openai, ProviderId::Local]);
+        assert_eq!(plan.rows[0].state, FallbackRowState::Issue(EngineIssue::BuiltinRetired));
+        assert_eq!(plan.rows[2].state, FallbackRowState::Issue(EngineIssue::Unavailable), "the others keep their own reasons");
+        assert_eq!(plan.targets().map(|t| t.provider).collect::<Vec<_>>(), [ProviderId::Openai]);
+        // In a build that carries it, and in one that never had a built-in service, as before.
+        assert!(matches!(ResolvedEngines::resolve(&settings, &secrets, &BUILT).refine_fallback.rows[0].state, FallbackRowState::Ready(_)));
+        assert_eq!(
+            ResolvedEngines::resolve(&settings, &secrets, &BuiltIn::EMPTY).refine_fallback.rows[0].state,
+            FallbackRowState::Issue(EngineIssue::Unavailable)
+        );
+        // The stopped service selected: nothing of the list takes its place, no text goes to
+        // a provider the user listed for another case.
+        let on_builtin = EngineSettings { llm_provider: ProviderId::Builtin, ..settings };
+        let r = ResolvedEngines::resolve(&on_builtin, &secrets, &retired);
+        assert!(!r.refine_fallback.in_use && r.refine.is_none());
+    }
+
     #[test]
     fn vendors_resolve_presets_overrides_and_their_issues() {
         let mut secrets = UserSecrets::default();
@@ -2585,6 +2804,26 @@ mod tests {
         let parsed: EngineSettings = serde_json::from_str(r#"{"output_mode":"live_inject","vad_trim":true}"#).unwrap();
         assert_eq!((parsed.output_mode, parsed.vad_trim), (OutputMode::LiveInject, true));
         assert!(serde_json::from_str::<EngineSettings>(r#"{"output_mode":"stream"}"#).is_err(), "unknown modes are refused");
+    }
+
+    /// docs/dictation.md §21.7: 输出语言 follows the speaker by default and is then not written;
+    /// a code resolves lower-cased, and `source` or a blank value is the same as none.
+    #[test]
+    fn the_output_language_follows_the_speaker_by_default_and_resolves() {
+        let defaults = EngineSettings::default();
+        assert_eq!(defaults.output_language, None);
+        assert!(!serde_json::to_string(&defaults).unwrap().contains("output_language"), "the default is not written");
+        let read: EngineSettings = serde_json::from_str(r#"{"output_language":"en"}"#).unwrap();
+        assert_eq!(read.output_language.as_deref(), Some("en"));
+        assert!(serde_json::to_string(&read).unwrap().contains(r#""output_language":"en""#));
+        let resolve = |code: Option<&str>| {
+            let settings = EngineSettings { output_language: code.map(str::to_owned), ..EngineSettings::default() };
+            ResolvedEngines::resolve(&settings, &UserSecrets::default(), &BUILT).output_language
+        };
+        assert_eq!(resolve(Some(" JA ")).as_deref(), Some("ja"));
+        for none in [None, Some("source"), Some("  "), Some("en us")] {
+            assert_eq!(resolve(none), None, "{none:?}");
+        }
     }
 
     /// docs/dictation.md §17: the script setting defaults to Simplified and travels into the
@@ -3188,6 +3427,69 @@ mod tests {
         assert_eq!((view.asr_provider, view.asr_remote.as_ref()), (resolved.asr_provider, resolved.asr_remote.as_ref()), "the recognition stays");
     }
 
+    // #311: previously settings silently dropped overrides aimed at an individual model.
+    #[test]
+    fn regression_chat_options_survive_a_settings_round_trip() {
+        let json = serde_json::json!({
+            "llm_model": "deepseek-flash",
+            "chat_options": [
+                {"base_url": "https://api.deepseek.com", "model": "deepseek-flash", "thinking":"off", "max_tokens":8192},
+                {"base_url": "https://api.deepseek.com", "model": "deepseek-v4-pro", "thinking":"low"}
+            ]
+        });
+        let saved: ProviderSettings = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&saved).unwrap(), json);
+    }
+
+    #[test]
+    fn chat_options_are_scoped_to_a_provider_endpoint_interface_and_model() {
+        let mut settings = EngineSettings {
+            llm_provider: ProviderId::Custom,
+            providers: with_provider(
+                ProviderId::Custom,
+                ProviderSettings {
+                    llm_model: Some("first".into()),
+                    llm_url: Some("https://example.test/v1/".into()),
+                    chat_options: vec![
+                        ChatOptions {
+                            base_url: "https://example.test/v1".into(),
+                            model: "first".into(),
+                            thinking: Some(ChatThinking::Off),
+                            max_tokens: Some(8192),
+                        },
+                        ChatOptions { base_url: "https://example.test/v1".into(), model: "second".into(), thinking: Some(ChatThinking::Low), max_tokens: None },
+                    ],
+                    ..Default::default()
+                },
+            ),
+            ..Default::default()
+        };
+        let resolve = |s: &EngineSettings, model: Option<&str>| {
+            let r = service_target_for(ProviderId::Custom, ServiceKind::Llm, model, s, &UserSecrets::default(), &BuiltIn::EMPTY).unwrap();
+            (r.chat_thinking, r.max_tokens)
+        };
+        assert_eq!(resolve(&settings, None), (Some(ChatThinking::Off), Some(8192)));
+        assert_eq!(resolve(&settings, Some("second")), (Some(ChatThinking::Low), None));
+        assert_eq!(resolve(&settings, Some("First")), (None, None));
+        settings.providers.get_mut(&ProviderId::Custom).unwrap().llm_api = Some(LlmApi::Responses);
+        assert_eq!(resolve(&settings, None), (None, None));
+        let c = settings.providers.get_mut(&ProviderId::Custom).unwrap();
+        c.llm_api = None;
+        c.llm_url = Some("https://other.example.test/v1".into());
+        assert_eq!(resolve(&settings, None), (None, None));
+        let c = settings.providers.get_mut(&ProviderId::Custom).unwrap();
+        assert!(c.valid_chat_options(ProviderId::Custom));
+        assert!(!c.valid_chat_options(ProviderId::Builtin));
+        let mut invalid = c.clone();
+        invalid.chat_options[0].base_url = "https://user:password@example.test/v1".into();
+        assert!(!invalid.valid_chat_options(ProviderId::Custom));
+        invalid.chat_options[0] = c.chat_options[0].clone();
+        invalid.chat_options[0].max_tokens = Some(255);
+        assert!(!invalid.valid_chat_options(ProviderId::Custom));
+        c.chat_options.push(c.chat_options[0].clone());
+        assert!(!c.valid_chat_options(ProviderId::Custom));
+    }
+
     /// Settings files from before fallback models parse, and the new fields round-trip.
     #[test]
     fn fallback_settings_parse_and_round_trip() {
@@ -3260,6 +3562,10 @@ mod tests {
         assert_eq!(serde_json::to_value(&custom).unwrap()["done_dwell_ms"], serde_json::json!(500));
         let resolved = ResolvedEngines::resolve(&custom, &UserSecrets::default(), &BuiltIn::EMPTY);
         assert_eq!(resolved.done_dwell_ms, 500);
+        // 2.5 s, the default before it became 1.5 s: chosen now, it is a number like any other.
+        let longer: EngineSettings = serde_json::from_str(r#"{"done_dwell_ms":2500}"#).unwrap();
+        assert_eq!(longer.done_dwell_ms, 2500);
+        assert_eq!(serde_json::to_value(&longer).unwrap()["done_dwell_ms"], serde_json::json!(2500));
     }
 
     #[test]

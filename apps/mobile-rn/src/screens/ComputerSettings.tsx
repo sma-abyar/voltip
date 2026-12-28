@@ -1,7 +1,16 @@
 // 设置 › 电脑 › a computer's settings (apps/mobile's ComputerSettings, docs/dictation.md §20.8):
 // read-only — its language and theme as set there, its recognition and AI polish, its presets,
 // dictionary, rules and scenes, as the copy last received them.
-import { type MirrorProfile, mirrorStateText, presetLabel, sceneLabel } from "@voltip/shared";
+import {
+  type MirrorProfile,
+  localeLabel,
+  mirrorPolishStatus,
+  mirrorStateText,
+  polishNeedsSetup,
+  polishStatusText,
+  presetLabel,
+  sceneLabel,
+} from "@voltip/shared";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Text } from "react-native-paper";
@@ -77,6 +86,26 @@ function Items({
   ));
 }
 
+/** Whether the computer polishes: on, off, or on with a service that cannot run, and why. */
+function PolishRow({ profile }: { profile: MirrorProfile }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const status = mirrorPolishStatus(profile);
+  const gap = polishNeedsSetup(status);
+  const text = polishStatusText(status, i18n);
+  return (
+    <FactRow
+      label={t("mirror.settings.polishState")}
+      value={
+        gap
+          ? text.label
+          : t(status.state === "off" ? "mirror.settings.polishOff" : "mirror.settings.polishOn")
+      }
+      note={gap ? text.detail : undefined}
+    />
+  );
+}
+
 export function ComputerSettings() {
   const { t, locale } = useI18n();
   const now = useNow();
@@ -101,10 +130,7 @@ export function ComputerSettings() {
         <>
           <Section title={t("mirror.settings.look")}>
             <Rows>
-              <FactRow
-                label={t("mirror.settings.locale")}
-                value={t(`settings.general.locale.${profile.locale}`)}
-              />
+              <FactRow label={t("mirror.settings.locale")} value={localeLabel(profile.locale, t)} />
               <FactRow
                 label={t("mirror.settings.theme")}
                 value={
@@ -126,14 +152,7 @@ export function ComputerSettings() {
           </Section>
           <Section title={t("mirror.settings.polish")}>
             <Rows>
-              <FactRow
-                label={t("mirror.settings.polishState")}
-                value={
-                  profile.refine_enabled
-                    ? t("mirror.settings.polishOn")
-                    : t("mirror.settings.polishOff")
-                }
-              />
+              <PolishRow profile={profile} />
               <FactRow
                 label={t("mirror.settings.polishModel")}
                 value={t("mobile.settings.serviceDetail", {

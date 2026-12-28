@@ -64,6 +64,10 @@ class VoltipNativeModule : Module() {
             sendEvent("onEvent", mapOf("json" to json))
         }
 
+        override fun onBubbleChanged() {
+            sendEvent("onBubbleChanged", emptyMap<String, Any>())
+        }
+
         override fun onChannel(channel: ULong, json: String) {
             sendEvent("onChannel", mapOf("id" to channel.toDouble(), "json" to json))
         }
@@ -72,12 +76,15 @@ class VoltipNativeModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("VoltipNative")
 
-        Events("onEvent", "onChannel")
+        Events("onEvent", "onChannel", "onBubbleChanged")
 
         /** `null` once the shell runs, or why it could not start. */
         AsyncFunction("start") {
             val context = appContext.reactContext?.applicationContext ?: throw Exceptions.ReactContextLost()
-            VoltipRuntime.activity = front
+            synchronized(VoltipRuntime) {
+                if (VoltipRuntime.activity !== front) BubblePasteDebug.session.configure(false)
+                VoltipRuntime.activity = front
+            }
             try {
                 // A second start (the JavaScript reloaded) hands back the running shell; this module
                 // takes the old one's place as the JavaScript's listener.
@@ -97,7 +104,12 @@ class VoltipNativeModule : Module() {
 
         OnDestroy {
             VoltipRuntime.removeListener(listener)
-            if (VoltipRuntime.activity === front) VoltipRuntime.activity = null
+            synchronized(VoltipRuntime) {
+                if (VoltipRuntime.activity === front) {
+                    BubblePasteDebug.session.configure(false)
+                    VoltipRuntime.activity = null
+                }
+            }
             (appContext.reactContext as? ReactApplicationContext)?.removeExtraWindowEventListener(windowListener)
         }
 
@@ -138,10 +150,27 @@ class VoltipNativeModule : Module() {
          * requires of a foreground service that records.
          */
         AsyncFunction("bubbleConfigure") { config: String ->
+            val options = JSONObject(config)
+            val recording = options.opt("pasteDebugEnabled") as? Boolean
+            // The form may close while another app is in front. Never restart the
+            // microphone service for a log, or let a discarded module arm it again.
+            if (recording != null && options.length() == 1) {
+                synchronized(VoltipRuntime) {
+                    if (VoltipRuntime.activity !== front) throw Exceptions.ReactContextLost()
+                    if (!recording) {
+                        // Clearing works even if the React context has already gone.
+                        BubblePasteDebug.session.configure(false)
+                    } else {
+                        val app = appContext.reactContext?.applicationContext ?: throw Exceptions.ReactContextLost()
+                        BubblePrefs(app).save(options)
+                    }
+                }
+            } else {
+                val app = appContext.reactContext?.applicationContext ?: throw Exceptions.ReactContextLost()
+                BubblePrefs(app).save(options)
+                BubbleService.apply(app)
+            }
             val context = appContext.reactContext?.applicationContext ?: throw Exceptions.ReactContextLost()
-            val prefs = BubblePrefs(context)
-            prefs.save(JSONObject(config))
-            BubbleService.apply(context)
             BubbleService.status(context).toString()
         }
 

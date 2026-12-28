@@ -6,10 +6,18 @@ use reqwest::header::{HeaderMap, RETRY_AFTER};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 
-use crate::config::{MAX_ERROR_BODY_CHARS, PURPOSE_HEADER, QUOTA_HEADER, RefineApi, RefineConfig, normalize_base_url, report_reset_ms};
-use crate::error::{RefineError, error_fields, is_quota_exhausted};
+use crate::ask::{AskRoute, ask_system_prompt, ask_user_message, parse_ask_answer};
+use crate::chat::{ChatPolicy, ChatThinking, Route, policy};
+use crate::config::{PURPOSE_HEADER, QUOTA_HEADER, RefineApi, RefineConfig, normalize_base_url, report_reset_ms};
+use crate::error::{CLOSED_CODE, RefineError, error_fields, is_quota_exhausted, summary};
 use crate::presets::{BUILTIN_OUTPUT_CAP, output_token_budget};
-use crate::prompt::{PromptHints, TEMPERATURE, edit_nonce, edit_system_prompt, edit_user_message, system_prompt};
+use crate::prompt::{PromptContext, PromptHints, TEMPERATURE, edit_nonce, edit_system_prompt, edit_user_message, system_prompt};
+use crate::translate::{TranslateInto, parse_translation, translate_system_prompt, translate_user_message};
+use voltip_reply::reason::{Reason, connection_cause};
+
+/// What this client asks for, behind the address of the service, by interface.
+const CHAT_COMPLETIONS: &str = "/chat/completions";
+const RESPONSES: &str = "/responses";
 
 /// The HTTP client builder with the trust roots of this platform. Elsewhere reqwest verifies with
 /// the system's own store (rustls-platform-verifier); on Android that verifier needs a JNI context
@@ -35,11 +43,14 @@ async fn send(build: impl Fn() -> reqwest::RequestBuilder) -> Result<reqwest::Re
         let pause = if error.is_connect() && !error.is_timeout() { pauses.next() } else { None };
         match (pause, map_reqwest(error)) {
             (Some(pause), failure) => {
-                tracing::info!(attempt = attempts, error = %failure, ?pause, "could not connect; trying again");
+                tracing::info!(attempt = attempts, kind = failure.kind(), cause = failure.cause(), ?pause, "could not connect; trying again");
                 tokio::time::sleep(*pause).await;
                 attempts += 1;
             }
-            (None, RefineError::Network(message)) if attempts > 1 => return Err(RefineError::Network(format!("{message} ({attempts} attempts)"))),
+            (None, RefineError::Network(reason)) if attempts > 1 => {
+                let text = format!("{reason} ({attempts} attempts)");
+                return Err(RefineError::Network(reason.reworded(text)));
+            }
             (None, failure) => return Err(failure),
         }
     }
@@ -129,8 +140,9 @@ struct ChatControls {
     temperature: bool,
     /// Top-level `reasoning_effort`.
     reasoning_effort: Option<&'static str>,
-    /// `thinking: {"type": "disabled"}`.
-    no_thinking: bool,
+    /// Native thinking switch or Model Studio's own boolean.
+    thinking: Option<bool>,
+    enable_thinking: Option<bool>,
     /// OpenRouter's `reasoning: {"effort": …}`.
     openrouter_effort: Option<&'static str>,
     /// Tokens on top of the answer's budget for the reasoning, under the same ceiling.
@@ -155,36 +167,73 @@ enum Reasoner {
     Off,
 }
 
-/// What a chat completion sends for `model` at `base_url`: the vendors name their models alike
-/// wherever they are served (`moonshotai/kimi-k3` on OpenRouter, `kimi-k3` on TokenHub), so the
-/// model decides, and OpenRouter takes its own form of the effort instead of the vendors' fields.
-fn chat_controls(base_url: &str, model: &str) -> ChatControls {
-    let name = model.trim().rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
-    let kimi = name.starts_with("kimi-");
-    let reasoner = reasoner(&name);
-    let mut controls = ChatControls { temperature: !kimi, ..ChatControls::default() };
-    let openrouter = url::Url::parse(base_url.trim())
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-        .is_some_and(|host| host == "openrouter.ai" || host.ends_with(".openrouter.ai"));
-    match (reasoner, openrouter) {
-        (Reasoner::No, _) => {}
-        (Reasoner::Effort(room), false) => {
-            controls.reasoning_effort = Some(REASONING_EFFORT);
-            controls.room = Some(room);
+/// The manual settings supported by this Chat Completions endpoint and model.
+/// Auto is implicit. Offer the provider default alone when it can remove a control
+/// but the provider's other supported choices are not known.
+pub fn chat_thinking_options(base_url: &str, model: &str, dashscope: bool) -> Vec<ChatThinking> {
+    let ChatPolicy { route, choices, .. } = policy(base_url, model, dashscope);
+    if choices == [ChatThinking::ProviderDefault] && !dashscope {
+        let name = model.trim().rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+        match reasoner(&name) {
+            Reasoner::No => return Vec::new(),
+            Reasoner::Always if route != Route::OpenRouter => return Vec::new(),
+            _ => {}
         }
-        (Reasoner::Effort(room), true) => {
-            controls.openrouter_effort = Some(REASONING_EFFORT);
-            controls.room = Some(room);
+    }
+    choices.to_vec()
+}
+
+/// Resolve the controls again for the actual endpoint and model. In particular a fallback
+/// must never inherit parameters its provider rejects. Only one reasoning field goes out.
+fn chat_controls(config: &RefineConfig) -> ChatControls {
+    use ChatThinking::{Auto, High, Low, Max, Medium, Off, On, ProviderDefault};
+    let ChatPolicy { route, choices: options, .. } = policy(&config.base_url, &config.model, config.enable_thinking.is_some());
+    let choice = if options.contains(&config.chat_thinking) { config.chat_thinking } else { Auto };
+    let name = config.model.trim().rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+    let mut controls = ChatControls { temperature: !name.starts_with("kimi-"), ..ChatControls::default() };
+    let family = if route == Route::DeepSeek { Reasoner::Toggle } else { reasoner(&name) };
+    if choice == ProviderDefault {
+        if family != Reasoner::No || options.len() > 1 {
+            controls.room = Some(4096);
         }
-        (Reasoner::Always, true) => {
-            controls.openrouter_effort = Some(REASONING_EFFORT);
-            controls.room = Some(LONG_REASONING_TOKENS);
+        return controls;
+    }
+    if route == Route::DashScope {
+        controls.enable_thinking = match choice {
+            Off => Some(false),
+            On => Some(true),
+            _ => config.enable_thinking,
+        };
+        controls.room = (controls.enable_thinking == Some(true)).then_some(4096);
+        return controls;
+    }
+    let routed = route == Route::OpenRouter;
+    let (effort, room) = match choice {
+        Off | On if family == Reasoner::Toggle && !routed => {
+            controls.thinking = Some(choice == On);
+            (None, (choice == On).then_some(4096))
         }
-        (Reasoner::Always, false) => controls.room = Some(LONG_REASONING_TOKENS),
-        (Reasoner::Toggle, false) => controls.no_thinking = true,
-        (Reasoner::Toggle | Reasoner::Off, true) => controls.openrouter_effort = Some(NO_REASONING),
-        (Reasoner::Off, false) => controls.reasoning_effort = Some(NO_REASONING),
+        Off => (Some(NO_REASONING), None),
+        Low => (Some("low"), Some(LONG_REASONING_TOKENS)),
+        Medium => (Some("medium"), Some(2048)),
+        High => (Some("high"), Some(4096)),
+        Max => (Some("max"), Some(8192)),
+        Auto | ProviderDefault | On => match family {
+            Reasoner::No => (None, None),
+            Reasoner::Effort(room) => (Some(REASONING_EFFORT), Some(room)),
+            Reasoner::Always => (routed.then_some(REASONING_EFFORT), Some(LONG_REASONING_TOKENS)),
+            Reasoner::Toggle if !routed => {
+                controls.thinking = Some(false);
+                (None, None)
+            }
+            Reasoner::Toggle | Reasoner::Off => (Some(NO_REASONING), None),
+        },
+    };
+    controls.room = room;
+    if routed {
+        controls.openrouter_effort = effort;
+    } else {
+        controls.reasoning_effort = effort;
     }
     controls
 }
@@ -353,6 +402,27 @@ pub fn edit_token_budget(selection_chars: usize) -> u32 {
     wanted.clamp(MIN_EDIT_TOKENS, BUILTIN_OUTPUT_CAP)
 }
 
+fn edit_budget(config: &RefineConfig, selection_chars: usize) -> u32 {
+    if !config.personal_budgets {
+        return edit_token_budget(selection_chars);
+    }
+    let chars = u32::try_from(selection_chars).unwrap_or(u32::MAX);
+    chars.saturating_mul(2).saturating_add(512).max(2048).min(config.output_cap)
+}
+
+/// `max_tokens` of a question's answer (docs/dictation.md §39.3): what was said does not tell how
+/// long the answer is, so a personal service gets at least 2048 tokens and what rewriting the
+/// selection needs, under its ceiling; the built-in service its whole [`BUILTIN_OUTPUT_CAP`].
+fn ask_budget(config: &RefineConfig, selection_chars: usize) -> u32 {
+    if config.personal_budgets { edit_budget(config, selection_chars) } else { BUILTIN_OUTPUT_CAP.min(config.output_cap) }
+}
+
+/// A request can be long even when the chosen task calls for a short answer. Count
+/// the original input, before adding the glossary, edit markers and instructions.
+fn request_timeout(config: &RefineConfig, input_chars: usize) -> Duration {
+    if config.personal_budgets && input_chars > 2000 { voltip_net::long_text_timeout(input_chars) } else { config.timeout }
+}
+
 #[derive(Serialize)]
 struct Message<'a> {
     role: &'static str,
@@ -379,7 +449,8 @@ struct Choice {
 /// The raw answer of one chat completion.
 struct Completion {
     content: String,
-    finish_reason: Option<String>,
+    /// The answer hit the output limit: `content` is its beginning.
+    truncated: bool,
     latency_ms: u64,
     model: String,
 }
@@ -418,6 +489,45 @@ impl ChatContent {
     }
 }
 
+/// The answer to a spoken question ([`RefineClient::ask`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// Whether the text takes the selection's place or is shown.
+    pub route: AskRoute,
+    /// The answer without its route line. Never empty.
+    pub text: String,
+    /// The answer stopped at the output limit; only ever set for [`AskRoute::Answer`].
+    pub truncated: bool,
+    /// Wall time from sending the request to having the body parsed.
+    pub latency_ms: u64,
+    /// Model that answered (from the response when present, else the configured one).
+    pub model: String,
+    /// Characters of the question and the selection that were sent.
+    pub input_chars: usize,
+    /// Characters in `text`.
+    pub output_chars: usize,
+}
+
+/// A selected text in another language ([`RefineClient::translate`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Translated {
+    /// The translation, with the whitespace the selected text had around it. Never empty.
+    pub text: String,
+    /// The language the model says it wrote, when it was the one to choose
+    /// ([`TranslateInto::OtherThan`]); `None` when it did not say.
+    pub language: Option<String>,
+    /// The translation stopped at the output limit.
+    pub truncated: bool,
+    /// Wall time from sending the request to having the body parsed.
+    pub latency_ms: u64,
+    /// Model that answered (from the response when present, else the configured one).
+    pub model: String,
+    /// Characters of the text that were sent.
+    pub input_chars: usize,
+    /// Characters in `text`.
+    pub output_chars: usize,
+}
+
 /// What a request is for, as a metered request tells the built-in service ([`PURPOSE_HEADER`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Purpose {
@@ -425,6 +535,8 @@ enum Purpose {
     Refine,
     /// A voice edit's rewrite.
     Edit,
+    /// A spoken question.
+    Ask,
 }
 
 impl Purpose {
@@ -432,6 +544,7 @@ impl Purpose {
         match self {
             Self::Refine => "refine",
             Self::Edit => "edit",
+            Self::Ask => "ask",
         }
     }
 }
@@ -460,15 +573,15 @@ impl RefineClient {
             .timeout(config.timeout)
             .user_agent(concat!("voltip-refine/", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|e| RefineError::InvalidConfig(format!("http client: {e}")))?;
+            .map_err(no_client)?;
         Ok(Self::with_http(config, &base, http))
     }
 
     /// The client of `config` (base URL `base`, normalised) on the HTTP client `http`.
     fn with_http(config: RefineConfig, base: &str, http: Client) -> Self {
         let endpoint = match config.api {
-            RefineApi::ChatCompletions => format!("{base}/chat/completions"),
-            RefineApi::Responses => format!("{base}/responses"),
+            RefineApi::ChatCompletions => format!("{base}{CHAT_COMPLETIONS}"),
+            RefineApi::Responses => format!("{base}{RESPONSES}"),
         };
         Self { config, endpoint, http }
     }
@@ -501,15 +614,13 @@ impl RefineClient {
         };
         let chars = input.chars().count();
         tracing::debug!(path = log_path(&self.endpoint), model = %self.config.model, chars, preset = hints.preset.name(), context = ?hints.context, "refining");
-        let answer = self.complete(Purpose::Refine, &prompt, input, max_tokens).await?;
-        // Cut off at `max_tokens`, the text would lose the end of the take: it keeps its own text
-        // instead, as an edit refuses a cut-off answer.
-        if answer.finish_reason.as_deref() == Some("length") {
-            return Err(RefineError::Truncated);
-        }
+        let answer = self.complete(Purpose::Refine, &prompt, input, max_tokens, text.chars().count()).await?;
         let cleaned = clean_answer(&answer.content);
         if cleaned.is_empty() {
             return Err(RefineError::EmptyAnswer);
+        }
+        if copied_example(&hints.preset, input, &cleaned) {
+            return Err(RefineError::BadResponse("the answer is an example of the preset's prompt".into()));
         }
         let output_chars = cleaned.chars().count();
         tracing::debug!(latency_ms = answer.latency_ms, model = %answer.model, output_chars, "refined");
@@ -539,11 +650,9 @@ impl RefineClient {
             context = ?hints.context,
             "editing"
         );
+        let budget = edit_budget(&self.config, input_chars);
         let answer =
-            self.complete(Purpose::Edit, &edit_system_prompt(hints), &edit_user_message(core, instruction, &nonce), edit_token_budget(input_chars)).await?;
-        if answer.finish_reason.as_deref() == Some("length") {
-            return Err(RefineError::Truncated);
-        }
+            self.complete(Purpose::Edit, &edit_system_prompt(hints), &edit_user_message(core, instruction, &nonce), budget, selection.chars().count()).await?;
         let text = clean_edit_answer(&answer.content, selection, &nonce);
         if text.trim().is_empty() {
             return Err(RefineError::EmptyAnswer);
@@ -553,21 +662,108 @@ impl RefineClient {
         Ok(Refined { text, latency_ms: answer.latency_ms, model: answer.model, input_chars, output_chars })
     }
 
-    /// One request (`system` + `user`) on the configured interface: status mapping, body parsing,
-    /// the answer's text and whether it was cut off (`finish_reason: length`).
-    async fn complete(&self, purpose: Purpose, system: &str, user: &str, max_tokens: u32) -> Result<Completion, RefineError> {
+    /// Answer `question`, which may be about `selection` (docs/dictation.md §39.3): the ask prompt
+    /// with the app block of `hints` ([`crate::ask_system_prompt`]; of the rest of the hints only
+    /// [`PromptHints::reads_as_question`] is for a question) and the nonce-tagged blocks ([`crate::ask_user_message`]). The first line of
+    /// the answer says where it goes ([`crate::parse_ask_answer`]); a blank selection counts as
+    /// none. A rewrite is cleaned like a voice edit's ([`clean_edit_answer`]) and one cut off at
+    /// the limit is [`RefineError::Truncated`]; an answer cut off is returned as far as it goes,
+    /// with [`Asked::truncated`]. An empty answer is [`RefineError::EmptyAnswer`], and so is a
+    /// blank question, without a request.
+    pub async fn ask(&self, question: &str, selection: Option<&str>, hints: &PromptHints<'_>) -> Result<Asked, RefineError> {
+        let question = question.trim();
+        if question.is_empty() {
+            return Err(RefineError::EmptyAnswer);
+        }
+        let selection = selection.filter(|s| !s.trim().is_empty());
+        let core = selection.map_or("", str::trim);
+        let nonce = edit_nonce(&[core, question]);
+        let (question_chars, selection_chars) = (question.chars().count(), core.chars().count());
+        tracing::debug!(
+            path = log_path(&self.endpoint),
+            model = %self.config.model,
+            question_chars,
+            selection_chars,
+            context = ?hints.context,
+            "asking"
+        );
+        let input_chars = question_chars + selection_chars;
+        let system = ask_system_prompt(&hints.context);
+        let user = ask_user_message(question, selection.map(str::trim), hints.reads_as_question, &nonce);
+        let answer = self.request(Purpose::Ask, &system, &user, ask_budget(&self.config, selection_chars), input_chars).await?;
+        let (route, body) = parse_ask_answer(&answer.content, selection.is_some());
+        let text = match (route, selection) {
+            (AskRoute::Replace, Some(_)) if answer.truncated => return Err(RefineError::Truncated),
+            (AskRoute::Replace, Some(selection)) => clean_edit_answer(&body, selection, &nonce),
+            _ => body,
+        };
+        if text.trim().is_empty() {
+            return Err(if answer.truncated { RefineError::Truncated } else { RefineError::EmptyAnswer });
+        }
+        let output_chars = text.chars().count();
+        tracing::debug!(latency_ms = answer.latency_ms, model = %answer.model, ?route, truncated = answer.truncated, output_chars, "asked");
+        Ok(Asked { route, text, truncated: answer.truncated, latency_ms: answer.latency_ms, model: answer.model, input_chars, output_chars })
+    }
+
+    /// Translate the selected `text` (docs/dictation.md §39.11): the translation prompt with the app
+    /// block of `context` ([`crate::translate_system_prompt`]) and the text in a nonce-tagged block
+    /// ([`crate::translate_user_message`]). Where `into` leaves the model the choice, the first line
+    /// of the answer names the language ([`crate::parse_translation`]). The translation is cleaned
+    /// like a voice edit's ([`clean_edit_answer`]). One cut off at the limit is returned as far as it
+    /// goes, with [`Translated::truncated`]: it is shown, and the caller never pastes it. An empty
+    /// answer is [`RefineError::EmptyAnswer`], and so is a blank text, without a request.
+    pub async fn translate(&self, text: &str, into: TranslateInto<'_>, context: &PromptContext<'_>) -> Result<Translated, RefineError> {
+        let core = text.trim();
+        if core.is_empty() {
+            return Err(RefineError::EmptyAnswer);
+        }
+        let nonce = edit_nonce(&[core]);
+        let user = translate_user_message(core, into, &nonce).ok_or_else(|| RefineError::InvalidConfig("no language to translate into".into()))?;
+        let input_chars = core.chars().count();
+        tracing::debug!(path = log_path(&self.endpoint), model = %self.config.model, text_chars = input_chars, context = ?context, "translating");
+        let budget = edit_budget(&self.config, input_chars);
+        // The built-in service counts it with the clean-up: it knows the purposes it was built with.
+        let answer = self.request(Purpose::Refine, &translate_system_prompt(context), &user, budget, input_chars).await?;
+        let (language, body) = parse_translation(unwrap_block(&typed(&answer.content), "text", &nonce), into);
+        let translation = clean_edit_answer(unwrap_block(&body, "text", &nonce), text, &nonce);
+        if translation.is_empty() {
+            return Err(if answer.truncated { RefineError::Truncated } else { RefineError::EmptyAnswer });
+        }
+        let output_chars = translation.chars().count();
+        tracing::debug!(latency_ms = answer.latency_ms, model = %answer.model, truncated = answer.truncated, output_chars, "translated");
+        Ok(Translated {
+            text: translation,
+            language,
+            truncated: answer.truncated,
+            latency_ms: answer.latency_ms,
+            model: answer.model,
+            input_chars,
+            output_chars,
+        })
+    }
+
+    /// [`RefineClient::request`] for an answer that is written over the user's text: a partial one
+    /// is refused before the caller can paste it.
+    async fn complete(&self, purpose: Purpose, system: &str, user: &str, max_tokens: u32, input_chars: usize) -> Result<Completion, RefineError> {
+        let answer = self.request(purpose, system, user, max_tokens, input_chars).await?;
+        if answer.truncated { Err(RefineError::Truncated) } else { Ok(answer) }
+    }
+
+    /// One request on the configured interface.
+    async fn request(&self, purpose: Purpose, system: &str, user: &str, max_tokens: u32, input_chars: usize) -> Result<Completion, RefineError> {
+        let timeout = request_timeout(&self.config, input_chars);
         match self.config.api {
-            RefineApi::ChatCompletions => self.complete_chat(purpose, system, user, max_tokens).await,
-            RefineApi::Responses => self.complete_responses(purpose, system, user).await,
+            RefineApi::ChatCompletions => self.complete_chat(purpose, system, user, max_tokens, timeout).await,
+            RefineApi::Responses => self.complete_responses(purpose, system, user, timeout).await,
         }
     }
 
     /// POST `body` with the key; the body of a 2xx answer, or the refusal sorted. A metered request
     /// (docs/dictation.md §27) also carries the metering's headers and its `purpose`, and the
     /// answer's usage report goes to the metering; a used-up quota names when it is reset.
-    async fn post(&self, purpose: Purpose, body: &impl Serialize) -> Result<String, RefineError> {
+    async fn post(&self, purpose: Purpose, body: &impl Serialize, timeout: Duration) -> Result<String, RefineError> {
         let request = || {
-            let mut request = self.http.post(&self.endpoint).json(body);
+            let mut request = self.http.post(&self.endpoint).timeout(timeout).json(body);
             if let Some(metering) = &self.config.metering {
                 for (name, value) in &metering.headers {
                     request = request.header(name.as_str(), value.as_str());
@@ -587,8 +783,7 @@ impl RefineClient {
         let report = self.report(response.headers());
         if !status.is_success() {
             let retry_after_ms = retry_after_ms(response.headers());
-            // The body of a refusal is only read to sort it: one that cannot be read sorts by status.
-            let body = response.text().await.unwrap_or_default();
+            let body = refusal_body(response).await?;
             return Err(match refusal(status, retry_after_ms, &body) {
                 RefineError::QuotaExhausted { code, message, .. } => {
                     RefineError::QuotaExhausted { code, message, retry_at_ms: report.as_deref().and_then(report_reset_ms) }
@@ -612,33 +807,38 @@ impl RefineClient {
     /// reason. A model that reasons first is asked not to, or to reason little, and gets room for
     /// it ([`chat_controls`]), up to the configured ceiling (the built-in service's free tier
     /// refuses more, [`BUILTIN_OUTPUT_CAP`]).
-    async fn complete_chat(&self, purpose: Purpose, system: &str, user: &str, max_tokens: u32) -> Result<Completion, RefineError> {
+    async fn complete_chat(&self, purpose: Purpose, system: &str, user: &str, max_tokens: u32, timeout: Duration) -> Result<Completion, RefineError> {
         let started = Instant::now();
-        let body = self.post(purpose, &chat_payload(&self.config, system, user, max_tokens)).await?;
-        let parsed: ChatResponse =
-            serde_json::from_str(&body).map_err(|e| RefineError::BadResponse(format!("{e}: {}", truncate_chars(&body, MAX_ERROR_BODY_CHARS))))?;
+        let body = self.post(purpose, &chat_payload(&self.config, system, user, max_tokens), timeout).await?;
+        let parsed: ChatResponse = serde_json::from_str(&body).map_err(malformed_answer)?;
         let choice = parsed.choices.into_iter().next().ok_or_else(|| RefineError::BadResponse("no choices in response".into()))?;
+        // Some compatible servers omit this field. An explicit abort, tool call or
+        // content filter can return text, but it is unsafe to use as a replacement.
+        let truncated = match choice.finish_reason.as_deref() {
+            Some("stop") | None => false,
+            Some("length") => true,
+            Some(_) => return Err(RefineError::BadResponse("completion did not finish normally".into())),
+        };
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let model = parsed.model.filter(|m| !m.trim().is_empty()).unwrap_or_else(|| self.config.model.clone());
-        Ok(Completion {
-            content: choice.message.content.map(ChatContent::into_answer).unwrap_or_default(),
-            finish_reason: choice.finish_reason,
-            latency_ms,
-            model,
-        })
+        Ok(Completion { content: choice.message.content.map(ChatContent::into_answer).unwrap_or_default(), truncated, latency_ms, model })
     }
 
     /// One Responses request (docs/dictation.md §3.7): the message items' `output_text` parts, in
     /// order; `status: incomplete` reads as a cut-off answer, a 2xx `failed` as a bad response.
-    async fn complete_responses(&self, purpose: Purpose, system: &str, user: &str) -> Result<Completion, RefineError> {
+    async fn complete_responses(&self, purpose: Purpose, system: &str, user: &str, timeout: Duration) -> Result<Completion, RefineError> {
         let started = Instant::now();
-        let body = self.post(purpose, &responses_payload(&self.config, system, user)).await?;
-        let parsed: ResponsesAnswer =
-            serde_json::from_str(&body).map_err(|e| RefineError::BadResponse(format!("{e}: {}", truncate_chars(&body, MAX_ERROR_BODY_CHARS))))?;
-        if parsed.status.as_deref() == Some("failed") {
-            let message = parsed.error.and_then(|e| e.message).unwrap_or_else(|| "the response failed".into());
-            return Err(RefineError::BadResponse(truncate_chars(&message, MAX_ERROR_BODY_CHARS)));
-        }
+        let body = self.post(purpose, &responses_payload(&self.config, system, user), timeout).await?;
+        let parsed: ResponsesAnswer = serde_json::from_str(&body).map_err(malformed_answer)?;
+        let truncated = match parsed.status.as_deref() {
+            Some("completed") | None => false,
+            Some("incomplete") => true,
+            Some("failed") => {
+                let message = parsed.error.and_then(|e| e.message).unwrap_or_else(|| "the response failed".into());
+                return Err(RefineError::BadResponse(voltip_reply::clean(&message).into()));
+            }
+            Some(_) => return Err(RefineError::BadResponse("response did not complete".into())),
+        };
         let content: String = parsed
             .output
             .iter()
@@ -647,11 +847,15 @@ impl RefineClient {
             .filter(|part| part.kind == "output_text")
             .filter_map(|part| part.text.as_deref())
             .collect();
-        let finish_reason = (parsed.status.as_deref() == Some("incomplete")).then(|| "length".to_owned());
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let model = parsed.model.filter(|m| !m.trim().is_empty()).unwrap_or_else(|| self.config.model.clone());
-        Ok(Completion { content, finish_reason, latency_ms, model })
+        Ok(Completion { content, truncated, latency_ms, model })
     }
+}
+
+/// Both the response and serde's error text can contain the user's dictation or selection.
+fn malformed_answer(error: serde_json::Error) -> RefineError {
+    RefineError::BadResponse(Reason::own(format!("invalid answer at line {} column {}", error.line(), error.column())))
 }
 
 /// What a clean-up request is made of: the system prompt, the text as sent and the answer's
@@ -666,31 +870,41 @@ struct RefineParts<'t> {
 /// trimmed text and [`output_token_budget`] under the configured ceiling. `None` for a blank text,
 /// which sends nothing.
 fn refine_parts<'t>(config: &RefineConfig, text: &'t str, hints: &PromptHints<'_>) -> Option<RefineParts<'t>> {
+    use crate::Preset;
     let input = text.trim();
-    (!input.is_empty()).then(|| RefineParts {
-        prompt: system_prompt(hints),
-        input,
-        max_tokens: output_token_budget(&hints.preset, input.chars().count(), config.output_cap),
-    })
+    if input.is_empty() {
+        return None;
+    }
+    // docs/dictation.md §21.7: a take written in another language may grow like a translation.
+    let budget = if hints.output_language.and_then(crate::output_language_name).is_some() { Preset::Translate } else { hints.preset };
+    let mut max_tokens = output_token_budget(&budget, input.chars().count(), config.output_cap);
+    if config.personal_budgets {
+        let floor = match budget {
+            Preset::Translate | Preset::Prompt | Preset::Notes | Preset::Custom(_) => 1024,
+            _ => 512,
+        };
+        max_tokens = max_tokens.max(floor).min(config.output_cap);
+    }
+    Some(RefineParts { prompt: system_prompt(hints), input, max_tokens })
 }
 
 /// A chat completion of `system` + `user` with the answer's `max_tokens` on `config`'s service
 /// ([`TEMPERATURE`]). A model that reasons first is asked not to, or to reason little, and gets room
 /// for it ([`chat_controls`]), up to the configured ceiling.
 fn chat_payload<'a>(config: &'a RefineConfig, system: &'a str, user: &'a str, max_tokens: u32) -> ChatRequest<'a> {
-    let controls = chat_controls(&config.base_url, &config.model);
-    let max_tokens = match controls.room {
-        Some(room) => max_tokens.saturating_add(room).min(config.output_cap.max(max_tokens)),
-        None => max_tokens,
+    let controls = chat_controls(config);
+    let max_tokens = match config.max_tokens {
+        Some(limit) if config.personal_budgets => limit,
+        _ => max_tokens.saturating_add(controls.room.unwrap_or_default()).min(config.output_cap.max(max_tokens)),
     };
     ChatRequest {
         model: &config.model,
         temperature: controls.temperature.then_some(TEMPERATURE),
         max_tokens,
         messages: [Message { role: "system", content: system }, Message { role: "user", content: user }],
-        enable_thinking: config.enable_thinking,
+        enable_thinking: controls.enable_thinking,
         reasoning_effort: controls.reasoning_effort,
-        thinking: controls.no_thinking.then_some(Thinking { kind: "disabled" }),
+        thinking: controls.thinking.map(|enabled| Thinking { kind: if enabled { "enabled" } else { "disabled" } }),
         reasoning: controls.openrouter_effort.map(|effort| Reasoning { effort }),
     }
 }
@@ -730,15 +944,32 @@ fn key_refused(status: StatusCode, message: &str) -> bool {
         || (status == StatusCode::BAD_REQUEST && message.to_ascii_lowercase().contains("incorrect api key"))
 }
 
+/// The deadline covers the body too. Other failures to read a refusal still leave its
+/// status available for classification.
+async fn refusal_body(response: reqwest::Response) -> Result<String, RefineError> {
+    match response.text().await {
+        Ok(body) => Ok(body),
+        Err(error) if error.is_timeout() => Err(RefineError::Timeout),
+        Err(_) => Ok(String::new()),
+    }
+}
+
 /// A refused request: a used-up quota first, whatever the status (docs/dictation.md §3.5; Model
 /// Studio answers 免费额度用完即停 with 403, which used to read as a wrong key), then by status,
 /// each with what the service said (§3.12): the pill, the history and 测试连接 show it.
-fn refusal(status: StatusCode, retry_after_ms: Option<u64>, body: &str) -> RefineError {
+pub(crate) fn refusal(status: StatusCode, retry_after_ms: Option<u64>, body: &str) -> RefineError {
+    sort_refusal(status, retry_after_ms, body).answered(status)
+}
+
+fn sort_refusal(status: StatusCode, retry_after_ms: Option<u64>, body: &str) -> RefineError {
     let (code, message) = error_fields(body);
     if is_quota_exhausted(&code, &message) {
-        return RefineError::QuotaExhausted { code, message: voltip_reply::clean(&message), retry_at_ms: None };
+        return RefineError::QuotaExhausted { code, message: voltip_reply::clean(&message).into(), retry_at_ms: None };
     }
-    let message = voltip_reply::summary(body);
+    let message = summary(body);
+    if status == StatusCode::GONE && code == CLOSED_CODE {
+        return RefineError::Closed { message };
+    }
     if key_refused(status, &message) {
         return RefineError::Unauthorized { message };
     }
@@ -773,12 +1004,7 @@ pub async fn list_models(
     if timeout.is_zero() {
         return Err(RefineError::InvalidConfig("timeout must be greater than zero".into()));
     }
-    let http = network
-        .apply(client_builder())
-        .timeout(timeout)
-        .user_agent(concat!("voltip-refine/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| RefineError::InvalidConfig(format!("http client: {e}")))?;
+    let http = network.apply(client_builder()).timeout(timeout).user_agent(concat!("voltip-refine/", env!("CARGO_PKG_VERSION"))).build().map_err(no_client)?;
     let url = format!("{base}/models");
     let key = api_key.map(str::trim).filter(|k| !k.is_empty());
     let request = || {
@@ -793,27 +1019,66 @@ pub async fn list_models(
     if !status.is_success() {
         let retry_after_ms = retry_after_ms(response.headers());
         // The body of a refusal is only read to say why: one that cannot be read sorts by status.
-        let message = voltip_reply::summary(&response.text().await.unwrap_or_default());
-        return Err(match status {
+        let message = summary(&refusal_body(response).await?);
+        let refused = match status {
             _ if key_refused(status, &message) => RefineError::Unauthorized { message },
             StatusCode::TOO_MANY_REQUESTS => RefineError::RateLimited { retry_after_ms, message },
             _ => RefineError::Server { status: status.as_u16(), body: message },
-        });
+        };
+        return Err(refused.answered(status));
     }
     let body = response.text().await.map_err(map_reqwest)?;
-    let parsed: ModelList =
-        serde_json::from_str(&body).map_err(|e| RefineError::BadResponse(format!("{e}: {}", truncate_chars(&body, MAX_ERROR_BODY_CHARS))))?;
+    let parsed: ModelList = serde_json::from_str(&body).map_err(|e| RefineError::not_json(&e, &body))?;
     Ok(parsed.data.into_iter().map(|m| m.id).filter(|id| !id.trim().is_empty()).collect())
 }
 
 /// Tidy a model answer into plain text: normalise line endings, trim, unwrap a code fence that
-/// encloses the whole answer, then strip one pair of quotes that wraps the whole answer.
+/// encloses the whole answer, then strip one pair of quotes that wraps the whole answer. Blanks at
+/// the end of a line go (Markdown's line break, which other applications show as nothing), and the
+/// no-break spaces and hyphens a model typesets with become the ones a keyboard types: a command
+/// with U+2011 in it does not run.
 pub fn clean_answer(raw: &str) -> String {
-    let normalised = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let normalised = typed(&raw.replace("\r\n", "\n").replace('\r', "\n"));
     let mut text = normalised.trim();
     text = strip_fence(text).trim();
     text = strip_wrapping_quotes(text).trim();
-    text.to_string()
+    without_empty_list(&text.lines().map(str::trim_end).collect::<Vec<_>>())
+}
+
+/// `text` with the no-break spaces and hyphens a model typesets with as a keyboard types them.
+fn typed(text: &str) -> String {
+    text.replace(['\u{202f}', '\u{a0}'], " ").replace('\u{2011}', "-")
+}
+
+/// `lines` as one text, without a numbered list at its end that has nothing but its numbers ("1.",
+/// "2.", …): the room a model leaves for what the next assistant is to write. The colon before it
+/// becomes a full stop.
+fn without_empty_list(lines: &[&str]) -> String {
+    let number = |line: &str| line.trim_start().strip_suffix(['.', '、'])?.parse::<usize>().ok();
+    let kept = lines.iter().rposition(|line| !line.is_empty() && number(line).is_none()).map_or(0, |last| last + 1);
+    let numbers: Vec<usize> = lines[kept..].iter().copied().filter_map(number).collect();
+    if kept == 0 || numbers.len() < 2 || numbers[0] != 1 {
+        return lines.join("\n");
+    }
+    let text = lines[..kept].join("\n");
+    match text.strip_suffix('：') {
+        Some(head) => format!("{head}。"),
+        None => text.strip_suffix(':').map_or(text.clone(), |head| format!("{head}.")),
+    }
+}
+
+/// Whether `answer` holds the answer of one of the preset's own examples although `take` is not that
+/// example: a model with nothing to work on ("make that shorter") now and then repeats one. The take
+/// counts as the example when it has at least a fifth of the example's pairs of letters: the same sentence
+/// said another way, or its numbers written as digits, keeps its answer.
+fn copied_example(preset: &crate::Preset<'_>, take: &str, answer: &str) -> bool {
+    let letters = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<Vec<char>>();
+    let (take, answer) = (letters(take), letters(answer));
+    preset.examples().into_iter().any(|(said, written)| {
+        let (said, written) = (letters(said), letters(written));
+        let shared = said.windows(2).filter(|pair| take.windows(2).any(|w| w == *pair)).count();
+        answer.windows(written.len()).any(|part| part == written) && shared * 5 < said.len()
+    })
 }
 
 /// If the whole answer is one ```fenced``` block (optionally with a language tag on the opening
@@ -838,14 +1103,7 @@ fn strip_fence(text: &str) -> &str {
 /// selection).
 pub fn clean_edit_answer(raw: &str, selection: &str, nonce: &str) -> String {
     let normalised = raw.replace("\r\n", "\n").replace('\r', "\n");
-    let mut text = normalised.trim();
-    let (open, close) = (format!("<selection-{nonce}>"), format!("</selection-{nonce}>"));
-    if let Some(inner) = text.strip_prefix(open.as_str()) {
-        text = inner.trim();
-    }
-    if let Some(inner) = text.strip_suffix(close.as_str()) {
-        text = inner.trim();
-    }
+    let mut text = unwrap_block(&normalised, "selection", nonce).trim();
     let core = selection.trim();
     if strip_fence(core) == core {
         text = strip_fence(text).trim();
@@ -860,6 +1118,19 @@ pub fn clean_edit_answer(raw: &str, selection: &str, nonce: &str) -> String {
     let lead = &selection[..selection.len() - selection.trim_start().len()];
     let trail = &selection[selection.trim_end().len()..];
     format!("{lead}{body}{trail}")
+}
+
+/// An answer without the tags of the block it was asked about (`<name-{nonce}>`), which a model
+/// sometimes repeats around it.
+fn unwrap_block<'a>(raw: &'a str, name: &str, nonce: &str) -> &'a str {
+    let mut text = raw;
+    if let Some(inner) = text.trim_start().strip_prefix(format!("<{name}-{nonce}>").as_str()) {
+        text = inner;
+    }
+    if let Some(inner) = text.trim_end().strip_suffix(format!("</{name}-{nonce}>").as_str()) {
+        text = inner;
+    }
+    text
 }
 
 /// Matching opening/closing quote pairs that models like to wrap answers in.
@@ -884,6 +1155,7 @@ pub(crate) fn map_reqwest(error: reqwest::Error) -> RefineError {
     // No URL in the message: it reaches the UI and the history, and the built-in service's host
     // must not (docs/dictation.md §3). reqwest's Display already chains the source.
     let error = error.without_url();
+    let cause = connection_cause(&error);
     let mut message = error.to_string();
     let mut source = std::error::Error::source(&error);
     while let Some(inner) = source {
@@ -894,7 +1166,13 @@ pub(crate) fn map_reqwest(error: reqwest::Error) -> RefineError {
         }
         source = inner.source();
     }
-    RefineError::Network(message)
+    RefineError::Network(Reason::new(message, cause))
+}
+
+/// The HTTP client could not be made: the trust store, the proxy's setting.
+fn no_client(error: reqwest::Error) -> RefineError {
+    let error = error.without_url();
+    RefineError::InvalidConfig(Reason::new(format!("http client: {error}"), format!("http client: {}", connection_cause(&error))))
 }
 
 /// `Retry-After` as milliseconds when it is a delay in seconds (HTTP-dates are not parsed).
@@ -907,11 +1185,11 @@ pub(crate) fn truncate_chars(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-/// The path of `endpoint` without scheme and host (`https://h.example/v1/x` → `/v1/x`), for log
-/// lines: a debug log users paste into a bug report must not carry the built-in service's host.
-fn log_path(endpoint: &str) -> &str {
-    let rest = endpoint.split_once("://").map_or(endpoint, |(_, rest)| rest);
-    rest.find('/').map_or("/", |i| &rest[i..])
+/// The part of `endpoint` this client put behind the address
+/// (`https://h.example/team/v1/responses` → `/responses`), for log lines: a log goes along with a
+/// feedback report and must carry neither the built-in service's host nor a path the user typed.
+fn log_path(endpoint: &str) -> &'static str {
+    [CHAT_COMPLETIONS, RESPONSES].into_iter().find(|path| endpoint.ends_with(path)).unwrap_or("/")
 }
 
 #[cfg(test)]
@@ -943,16 +1221,288 @@ mod tests {
     /// Regression (2026-09-27): the debug log carried the whole endpoint URL, host included.
     #[test]
     fn regression_the_request_log_names_the_path_not_the_host() {
-        assert_eq!(log_path("https://asr.example.test/v1/audio/transcriptions"), "/v1/audio/transcriptions");
-        assert_eq!(log_path("http://127.0.0.1:8001/v1/chat/completions"), "/v1/chat/completions");
+        assert_eq!(log_path("https://llm.example.test/v1/responses"), "/responses");
+        assert_eq!(log_path("http://127.0.0.1:8001/v1/chat/completions"), "/chat/completions");
+        assert_eq!(log_path("https://llm.example.test/a-path-of-the-users/v1/chat/completions"), "/chat/completions");
         assert_eq!(log_path("https://host.example.test"), "/");
-        assert_eq!(log_path("/v1/models"), "/v1/models");
+        assert_eq!(log_path("/v1/models"), "/");
     }
-    use crate::{Preset, PromptContext, ReasoningEffort, USER_OUTPUT_CAP};
+    use crate::{MAX_ERROR_BODY_CHARS, Preset, PromptContext, ReasoningEffort, USER_OUTPUT_CAP};
 
     /// The plain prompt: 校对 and nothing after it.
     fn base() -> String {
         Preset::Proofread.prompt()
+    }
+
+    // Issue #311: 887 reasoning tokens consumed the entire 344-token budget before the
+    // 42-token answer. Inspect the exact body the client would post, without a live key.
+    #[test]
+    fn regression_deepseek_direct_disables_thinking_before_a_short_polish() {
+        let config = RefineConfig::new("https://api.deepseek.com", "deepseek-flash").with_output_cap(USER_OUTPUT_CAP);
+        let body = refine_request(&config, &"文".repeat(140), &PromptHints::default()).unwrap();
+        assert_eq!(body["thinking"], json!({"type": "disabled"}));
+        assert_eq!(body["max_tokens"], 344);
+        for model in ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"] {
+            let config = RefineConfig::new("https://API.DEEPSEEK.COM/v1/", model).with_personal_budgets();
+            let request = |n| refine_request(&config, &"文".repeat(n), &PromptHints::default()).unwrap();
+            let small = request(23);
+            assert_eq!(small["thinking"], json!({"type":"disabled"}));
+            assert_eq!(small["max_tokens"], 512);
+            assert_eq!(request(2_001)["max_tokens"], 4066);
+            assert_eq!(request(10_000)["max_tokens"], 16_384);
+        }
+        for (url, model) in [
+            ("https://api.deepseek.com.example.test", "deepseek-flash"),
+            ("https://api.deepseek.com@proxy.example.test", "deepseek-v4-pro"),
+            ("https://api.deepseek.com", "deepseek-reasoner"),
+            ("https://api.deepseek.com", "deepseek-flash-other"),
+            ("https://api.deepseek.com", "vendor/deepseek-flash"),
+            ("https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3"),
+        ] {
+            let config = RefineConfig::new(url, model).with_personal_budgets();
+            assert!(crate::chat_thinking_options(url, model, false).is_empty(), "{model}");
+            let body = refine_request(&config, &"文".repeat(10_000), &PromptHints::default()).unwrap();
+            assert!(body.get("thinking").is_none());
+            assert_eq!(body["max_tokens"], USER_OUTPUT_CAP);
+        }
+    }
+
+    #[test]
+    fn unknown_models_only_offer_an_opt_out_when_auto_sends_a_control() {
+        let proxy = "https://proxy.example.test/v1";
+        for (model, studio, sends) in [("any-model", false, false), ("kimi-k2.7-code", false, false), ("glm-5.3", false, true), ("qwen-any", true, true)] {
+            let offered = crate::chat_thinking_options(proxy, model, studio);
+            if sends {
+                assert_eq!(offered, [ChatThinking::ProviderDefault]);
+            } else {
+                assert!(offered.is_empty(), "{model}");
+            }
+        }
+    }
+
+    #[test]
+    fn maximum_effort_leaves_room_for_the_answer_on_verified_services() {
+        for (url, model) in [
+            ("https://api.deepseek.com", "deepseek-flash"),
+            ("https://api.moonshot.cn/v1", "kimi-k3"),
+            ("https://api.z.ai", "glm-5.3"),
+            ("https://api.mistral.ai", "zai-glm-5-3"),
+            ("https://openrouter.ai/api/v1", "moonshotai/kimi-k3"),
+        ] {
+            let config = RefineConfig::new(url, model).with_personal_budgets().with_chat_options(ChatThinking::Max, None);
+            let body = refine_request(&config, "短句", &PromptHints::default()).unwrap();
+            assert_eq!(body["max_tokens"], 8192 + 512, "{model}");
+            assert_eq!(body.get("reasoning_effort").unwrap_or(&body["reasoning"]["effort"]), "max");
+        }
+    }
+
+    #[test]
+    fn a_chat_choice_sends_only_the_control_supported_by_the_endpoint() {
+        use ChatThinking::{High, Low, Max, Medium, Off, On, ProviderDefault};
+        let cases: &[(&str, &str, bool, &[ChatThinking])] = &[
+            ("https://api.deepseek.com", "deepseek-flash", false, &[ProviderDefault, Off, Low, High, Max]),
+            ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.8-flash", true, &[ProviderDefault, Off, On]),
+            ("https://api.moonshot.cn/v1", "kimi-k3", false, &[ProviderDefault, Low, High, Max]),
+            ("https://api.moonshot.ai/v1", "kimi-k2.6", false, &[ProviderDefault, Off, On]),
+            ("https://api.z.ai/api/paas/v4", "glm-4.7-flash", false, &[ProviderDefault, Off, On]),
+            ("https://open.bigmodel.cn", "glm-5.3", false, &[ProviderDefault, Low, High, Max]),
+            ("https://api.groq.com/openai/v1", "openai/gpt-oss-120b", false, &[ProviderDefault, Low, Medium, High]),
+            ("https://api.groq.com/openai/v1", "qwen/qwen3.8-27b", false, &[ProviderDefault, Off, Low, Medium, High]),
+            ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.8-flash", false, &[ProviderDefault, Low, Medium, High]),
+            ("https://api.x.ai/v1", "grok-4.3", false, &[ProviderDefault, Off, Low, Medium]),
+            ("https://api.x.ai/v1", "grok-4.7", false, &[ProviderDefault, Low, Medium, High]),
+            ("https://api.mistral.ai", "mistral-small-latest", false, &[ProviderDefault, Off, High]),
+            ("https://api.mistral.ai", "mistral-large-latest", false, &[ProviderDefault, Low, Medium, High]),
+            ("https://api.mistral.ai", "zai-glm-5-3", false, &[ProviderDefault, Low, High, Max]),
+            ("https://openrouter.ai/api/v1", "deepseek/deepseek-v4-flash", false, &[ProviderDefault, Off, High]),
+            ("https://openrouter.ai/api/v1", "openai/gpt-oss-20b", false, &[ProviderDefault, Low, Medium, High]),
+            ("https://openrouter.ai/api/v1", "moonshotai/kimi-k3", false, &[ProviderDefault, Off, Low, High, Max]),
+            ("https://openrouter.ai/api/v1", "openai/gpt-6-luna", false, &[ProviderDefault, Off, Low, Medium, High, Max]),
+            ("https://openrouter.ai/api/v1", "x-ai/grok-4.3", false, &[ProviderDefault, Off, Low, Medium, High]),
+            ("https://openrouter.ai/api/v1", "z-ai/glm-5.3", false, &[ProviderDefault, Low, High, Max]),
+        ];
+        for &(url, model, studio, expected) in cases {
+            let options = crate::chat_thinking_options(url, model, studio);
+            assert_eq!(options, expected, "{model}");
+            for choice in options {
+                let config =
+                    RefineConfig::new(url, model).with_enable_thinking(studio.then_some(false)).with_chat_options(choice, None).with_personal_budgets();
+                let body = refine_request(&config, "短句", &PromptHints::default()).unwrap();
+                let controls = ["enable_thinking", "thinking", "reasoning_effort", "reasoning"];
+                assert_eq!(controls.iter().filter(|k| body.get(**k).is_some()).count(), usize::from(choice != ProviderDefault), "{model} {choice:?}");
+                assert_eq!(body.get("temperature").is_none(), model.contains("kimi-"));
+                if choice == ProviderDefault {
+                    continue;
+                }
+                let effort = match choice {
+                    Off => "none",
+                    Low => "low",
+                    Medium => "medium",
+                    High => "high",
+                    Max => "max",
+                    _ => "",
+                };
+                if studio {
+                    assert_eq!(body["enable_thinking"], choice == On);
+                } else if url.contains("openrouter.ai") {
+                    assert_eq!(body["reasoning"]["effort"], effort);
+                } else if expected.contains(&On) || (model == "deepseek-flash" && choice == Off) {
+                    assert_eq!(body["thinking"]["type"], if choice == On { "enabled" } else { "disabled" });
+                } else {
+                    assert_eq!(body["reasoning_effort"], effort);
+                }
+            }
+        }
+    }
+
+    /// docs/dictation.md §21.7: an output language sizes the answer like a translation, on the
+    /// built-in service and under a personal one's floors; following the speaker keeps the preset's.
+    #[test]
+    fn an_output_language_budgets_like_a_translation() {
+        let tokens = |config: &RefineConfig, preset, output_language| {
+            refine_request(config, &"字".repeat(100), &PromptHints { preset, output_language, ..PromptHints::default() }).unwrap()["max_tokens"]
+                .as_u64()
+                .unwrap()
+        };
+        let builtin = RefineConfig::new("https://service.test", "qwen/qwen3.8-27b");
+        let translate = tokens(&builtin, Preset::Translate, None);
+        assert_eq!(tokens(&builtin, Preset::Proofread, Some("en")), translate);
+        assert_eq!(tokens(&builtin, Preset::Notes, Some("ja")), translate);
+        assert_ne!(tokens(&builtin, Preset::Proofread, None), translate, "following the speaker keeps the preset's budget");
+        assert_eq!(tokens(&builtin, Preset::Proofread, Some("  ")), tokens(&builtin, Preset::Proofread, None), "a blank code is no output language");
+        let personal = RefineConfig::new("https://api.deepseek.com", "deepseek-flash").with_personal_budgets();
+        let short = |preset, output_language| {
+            refine_request(&personal, "短句", &PromptHints { preset, output_language, ..PromptHints::default() }).unwrap()["max_tokens"].as_u64().unwrap()
+        };
+        assert_eq!((short(Preset::Proofread, None), short(Preset::Proofread, Some("en"))), (512, 1024));
+    }
+
+    #[test]
+    fn personal_limits_cover_the_task_and_manual_limits_include_reasoning() {
+        let config = RefineConfig::new("https://api.deepseek.com", "deepseek-flash").with_personal_budgets();
+        let tokens = |config: &RefineConfig, preset| {
+            refine_request(config, "短句", &PromptHints { preset, ..PromptHints::default() }).unwrap()["max_tokens"].as_u64().unwrap()
+        };
+        for preset in [Preset::Proofread, Preset::Chat, Preset::Punctuation, Preset::Formal] {
+            assert_eq!(tokens(&config, preset), 512);
+        }
+        for preset in [Preset::Prompt, Preset::Translate, Preset::Notes, Preset::Custom("one line")] {
+            assert_eq!(tokens(&config, preset), 1024);
+        }
+        assert_eq!(edit_budget(&config, 1), 2048);
+        assert_eq!(edit_budget(&config, 2_001), 4514);
+        assert_eq!(edit_budget(&config, usize::MAX), 16_384);
+        for (choice, room) in [(ChatThinking::Off, 0), (ChatThinking::Low, 1024), (ChatThinking::High, 4096), (ChatThinking::Max, 8192)] {
+            let auto = config.clone().with_chat_options(choice, None);
+            assert_eq!(tokens(&auto, Preset::Proofread), 512 + room);
+            for limit in [256, 8192, 65_536] {
+                assert_eq!(tokens(&config.clone().with_chat_options(choice, Some(limit)), Preset::Prompt), u64::from(limit));
+            }
+        }
+        for invalid in [255, 65_537] {
+            assert_eq!(tokens(&config.clone().with_chat_options(ChatThinking::Auto, Some(invalid)), Preset::Proofread), 512);
+        }
+        let builtin = RefineConfig::new("https://service.test", "openai/gpt-oss-20b").with_chat_options(ChatThinking::Auto, Some(65_536));
+        let long = "长".repeat(20_000);
+        assert_eq!(refine_request(&builtin, &long, &PromptHints::default()).unwrap()["max_tokens"], BUILTIN_OUTPUT_CAP);
+        let responses = config.with_chat_options(ChatThinking::Max, Some(65_536)).with_api(RefineApi::Responses);
+        let body = refine_request(&responses, &long, &PromptHints::default()).unwrap();
+        for absent in ["max_tokens", "max_output_tokens", "reasoning", "reasoning_effort", "thinking"] {
+            assert!(body.get(absent).is_none());
+        }
+    }
+
+    #[test]
+    fn only_a_long_personal_request_gets_the_long_timeout() {
+        let ordinary = Duration::from_secs(13);
+        let config = RefineConfig::new("https://service.test", "model").with_timeout(ordinary);
+        assert_eq!(request_timeout(&config, 2001), ordinary);
+        assert_eq!(request_timeout(&config, usize::MAX), ordinary);
+        let personal = config.with_personal_budgets();
+        assert_eq!(request_timeout(&personal, 2000), ordinary);
+        assert_eq!(request_timeout(&personal, 2001), Duration::from_secs(120));
+        assert_eq!(request_timeout(&personal, 8000), Duration::from_secs(350));
+        assert_eq!(request_timeout(&personal, 8001), Duration::from_secs(351));
+        assert_eq!(request_timeout(&personal, usize::MAX), Duration::from_secs(600));
+    }
+
+    #[tokio::test]
+    async fn personal_chat_limits_and_thinking_reach_both_real_posts() {
+        let server = MockServer::start().await;
+        mount(&server, answer("结果")).await;
+        let config = RefineConfig::new("https://api.deepseek.com", "deepseek-flash").with_personal_budgets();
+        for (choice, limit) in [(ChatThinking::Auto, None), (ChatThinking::Max, Some(256))] {
+            // Use the real provider settings, but send only to the local test double.
+            let config = config.clone().with_chat_options(choice, limit);
+            let client = RefineClient::with_http(config, &format!("{}/v1", server.uri()), Client::new());
+            let source = "选".repeat(2001);
+            client.refine(&source, None).await.unwrap();
+            client.edit(&source, "校对", &PromptHints::default()).await.unwrap();
+        }
+        let bodies: Vec<Value> = server.received_requests().await.unwrap().iter().map(|r| serde_json::from_slice(&r.body).unwrap()).collect();
+        assert_eq!(bodies.len(), 4);
+        assert_eq!(bodies[0]["max_tokens"], 4066);
+        assert_eq!(bodies[1]["max_tokens"], 4514);
+        for body in &bodies[..2] {
+            assert_eq!(body["thinking"], json!({"type":"disabled"}));
+        }
+        for body in &bodies[2..] {
+            assert_eq!(body["max_tokens"], 256);
+            assert_eq!(body["reasoning_effort"], "max");
+            assert!(body.get("thinking").is_none());
+        }
+    }
+
+    // Issue #299: the edit of a long selection with a personal key stopped at the free tier's
+    // 900 tokens, even when the configured service had room to rewrite the entire text.
+    #[tokio::test]
+    async fn regression_a_personal_edit_can_rewrite_a_long_selection() {
+        let server = MockServer::start().await;
+        mount(&server, answer("改写后的文字")).await;
+        let config = RefineConfig::new(server.uri(), "model").with_output_cap(USER_OUTPUT_CAP).with_personal_budgets();
+        let client = RefineClient::new(config).unwrap();
+        client.edit(&"选".repeat(2_001), "校对", &PromptHints::default()).await.unwrap();
+        let body: Value = serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+        assert_eq!(body["max_tokens"], USER_OUTPUT_CAP);
+    }
+
+    // A provider stopping mid-answer must never overwrite a selection with just that prefix.
+    #[tokio::test]
+    async fn regression_an_aborted_edit_never_pastes_partial_text_or_logs_it() {
+        let server = MockServer::start().await;
+        let partial = json!({ "choices": [{ "message": { "content": "private fragment" }, "finish_reason": "aborted" }] });
+        mount(&server, ResponseTemplate::new(200).set_body_json(partial)).await;
+        let error = client(&server, None).edit("selection", "edit", &PromptHints::default()).await.unwrap_err();
+        assert!(matches!(error, RefineError::BadResponse(_)));
+        assert!(!error.to_string().contains("private fragment"));
+    }
+
+    #[tokio::test]
+    async fn failed_completions_do_not_echo_transcripts_or_return_fragments() {
+        let server = MockServer::start().await;
+        let raw = "private dictation";
+        let client = client(&server, None);
+        for reason in ["content_filter", "tool_calls", "insufficient_system_resource", raw] {
+            let partial = json!({ "choices": [{ "message": { "content": raw }, "finish_reason": reason }] });
+            mount(&server, ResponseTemplate::new(200).set_body_json(partial)).await;
+            let error = client.refine(raw, None).await.unwrap_err();
+            assert!(matches!(error, RefineError::BadResponse(_)));
+            assert!(!error.to_string().contains(raw));
+            server.reset().await;
+        }
+        for malformed in [raw, r#"{"choices":"private dictation"}"#] {
+            mount(&server, ResponseTemplate::new(200).set_body_string(malformed)).await;
+            assert!(!client.refine(raw, None).await.unwrap_err().to_string().contains(raw));
+            server.reset().await;
+        }
+        let responses = responses_client(&server, None);
+        for status in ["in_progress", "cancelled"] {
+            Mock::given(method("POST")).and(path("/v1/responses")).respond_with(responses_answer(status, raw)).mount(&server).await;
+            let error = responses.refine(raw, None).await.unwrap_err();
+            assert!(matches!(error, RefineError::BadResponse(_)));
+            assert!(!error.to_string().contains(raw));
+            server.reset().await;
+        }
     }
 
     fn client(server: &MockServer, key: Option<&str>) -> RefineClient {
@@ -1049,7 +1599,7 @@ mod tests {
         assert_eq!(err, RefineError::Truncated);
         server.reset().await;
         Mock::given(method("POST")).and(path("/v1/responses")).respond_with(ResponseTemplate::new(429).insert_header("retry-after", "7")).mount(&server).await;
-        assert_eq!(client.refine("x", None).await.unwrap_err(), RefineError::RateLimited { retry_after_ms: Some(7000), message: String::new() });
+        assert_eq!(client.refine("x", None).await.unwrap_err(), RefineError::RateLimited { retry_after_ms: Some(7000), message: Reason::default() });
         server.reset().await;
         Mock::given(method("POST"))
             .and(path("/v1/responses"))
@@ -1153,7 +1703,7 @@ mod tests {
         let server = MockServer::start().await;
         mount(&server, answer("好的")).await;
         let context = PromptContext { app_name: Some("Slack"), window_title: None, instruction: Some("口语化，句末不加句号") };
-        let hints = PromptHints { preset: Preset::Formal, language: Some("zh"), glossary: &[], context };
+        let hints = PromptHints { preset: Preset::Formal, language: Some("zh"), glossary: &[], context, ..PromptHints::default() };
         client(&server, None).refine_with("好的呀", &hints).await.unwrap();
         let body: Value = serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
         let system = body["messages"][0]["content"].as_str().unwrap();
@@ -1177,7 +1727,7 @@ mod tests {
             PromptContext { app_name: Some("Visual Studio Code"), window_title: Some("main.rs"), instruction: Some("保留代码、命令和路径。") };
         let hints = [
             PromptHints::default(),
-            PromptHints { preset: Preset::Prompt, language: Some("zh"), glossary: &glossary, context },
+            PromptHints { preset: Preset::Prompt, language: Some("zh"), glossary: &glossary, context, ..PromptHints::default() },
             PromptHints { preset: Preset::Translate, language: Some("en"), ..PromptHints::default() },
         ];
         let configs = [
@@ -1231,7 +1781,40 @@ mod tests {
         user.refine_with(&long, &PromptHints { preset: Preset::Notes, ..PromptHints::default() }).await.unwrap();
         let budgets: Vec<Value> =
             server.received_requests().await.unwrap().iter().map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["max_tokens"].clone()).collect();
-        assert_eq!(budgets, [json!(900), json!(3_128), json!(1_000)]);
+        assert_eq!(budgets, [json!(900), json!(3_128), json!(2_064)], "notes keep every point, so they may be as long as the take");
+    }
+
+    /// Seen in the prompt evaluation: 「呃把刚才那段话再精简一下…」 came back as the answer of the prompt
+    /// optimizer's first example, a script nobody had asked for. Such an answer is no answer, so the
+    /// take keeps its own words.
+    #[tokio::test]
+    async fn regression_an_example_of_the_preset_is_no_answer_to_another_take() {
+        for preset in Preset::BUILTIN {
+            for (take, example) in preset.examples() {
+                let server = MockServer::start().await;
+                mount(&server, answer(&format!("{}  \n", example.replace('\n', "  \n")))).await;
+                let hints = PromptHints { preset, ..PromptHints::default() };
+                let client = client(&server, None);
+                let refused = client.refine_with("呃把刚才那段话再精简一下就是控制在一百字以内", &hints).await;
+                assert!(matches!(refused, Err(RefineError::BadResponse(_))), "{preset:?} {example:?}: {refused:?}");
+                // Said for real, the same words are the right answer; so are they when the take is all but the example.
+                assert_eq!(client.refine_with(take, &hints).await.unwrap().text, example, "{preset:?}");
+                assert_eq!(client.refine_with(&format!("{take}啊"), &hints).await.unwrap().text, example, "{preset:?}");
+            }
+        }
+        assert_eq!(Preset::Custom("示例\n输入：甲\n输出：乙").examples(), [], "the user's own preset is theirs to word");
+    }
+
+    /// A recogniser that writes numbers as digits left too little of the example in the take, so the
+    /// right translation of nearly the same sentence was refused.
+    #[tokio::test]
+    async fn regression_a_take_much_like_an_example_keeps_its_answer() {
+        let server = MockServer::start().await;
+        mount(&server, answer("Raise the budget from 50,000 to 70,000.")).await;
+        let hints = PromptHints { preset: Preset::Translate, ..PromptHints::default() };
+        for take in ["把预算从5万提到7万", "将预算从五万提到七万"] {
+            assert_eq!(client(&server, None).refine_with(take, &hints).await.unwrap().text, "Raise the budget from 50,000 to 70,000.", "{take}");
+        }
     }
 
     #[tokio::test]
@@ -1266,15 +1849,18 @@ mod tests {
         for status in [401_u16, 403] {
             let server = MockServer::start().await;
             mount(&server, ResponseTemplate::new(status)).await;
-            assert_eq!(client(&server, Some("k")).refine("x", None).await.unwrap_err(), RefineError::Unauthorized { message: String::new() });
+            assert_eq!(client(&server, Some("k")).refine("x", None).await.unwrap_err(), RefineError::Unauthorized { message: Reason::default() });
         }
         let server = MockServer::start().await;
         mount(&server, ResponseTemplate::new(429).insert_header("Retry-After", "7")).await;
-        assert_eq!(client(&server, None).refine("x", None).await.unwrap_err(), RefineError::RateLimited { retry_after_ms: Some(7000), message: String::new() });
+        assert_eq!(
+            client(&server, None).refine("x", None).await.unwrap_err(),
+            RefineError::RateLimited { retry_after_ms: Some(7000), message: Reason::default() }
+        );
 
         let server = MockServer::start().await;
         mount(&server, ResponseTemplate::new(429)).await;
-        assert_eq!(client(&server, None).refine("x", None).await.unwrap_err(), RefineError::RateLimited { retry_after_ms: None, message: String::new() });
+        assert_eq!(client(&server, None).refine("x", None).await.unwrap_err(), RefineError::RateLimited { retry_after_ms: None, message: Reason::default() });
 
         let server = MockServer::start().await;
         mount(&server, ResponseTemplate::new(502).set_body_string("y".repeat(500))).await;
@@ -1384,6 +1970,26 @@ mod tests {
         );
     }
 
+    /// docs/dictation.md §3.19: the built-in service says with a 410 and a code of its own that its
+    /// clean-up has closed. Another 410 is a refusal like any other, and the code alone (a gateway
+    /// that quotes it in another answer) closes nothing.
+    #[tokio::test]
+    async fn a_closed_clean_up_is_told_from_other_refusals() {
+        let gone = |code: &str| json!({ "error": { "message": "内置 AI 润色已关闭", "type": "gone", "code": code } });
+        let server = MockServer::start().await;
+        mount(&server, ResponseTemplate::new(410).set_body_json(gone(CLOSED_CODE))).await;
+        let closed = client(&server, Some("k")).refine("x", None).await.unwrap_err();
+        assert_eq!(closed, RefineError::Closed { message: format!("内置 AI 润色已关闭 ({CLOSED_CODE})").into() });
+        assert_eq!(client(&server, Some("k")).edit("你好", "改成英文", &PromptHints::default()).await.unwrap_err(), closed);
+        assert_eq!(client(&server, Some("k")).ask("你好吗", None, &PromptHints::default()).await.unwrap_err(), closed);
+        for (status, body) in [(410_u16, gone("gone")), (410, json!({})), (404, gone(CLOSED_CODE))] {
+            let server = MockServer::start().await;
+            mount(&server, ResponseTemplate::new(status).set_body_json(body)).await;
+            let err = client(&server, Some("k")).refine("x", None).await.unwrap_err();
+            assert!(matches!(err, RefineError::Server { status: said, .. } if said == status), "{status}: {err:?}");
+        }
+    }
+
     /// Regression (2026-10-24, Google AI Studio): `gemini-3.8-flash` answered every clean-up for 40
     /// minutes with a 503 whose body is an array (`[{"error": {"code": 503, "message": "This model
     /// is currently experiencing high demand…"}}]`); it read as a plain server error with the raw
@@ -1396,13 +2002,16 @@ mod tests {
         let body = json!([{ "error": { "code": 503, "message": high_demand, "status": "UNAVAILABLE" } }]);
         mount(&server, ResponseTemplate::new(503).set_body_json(body)).await;
         let err = client(&server, Some("k")).refine("x", None).await.unwrap_err();
-        assert_eq!(err, RefineError::Overloaded { message: format!("{high_demand} (UNAVAILABLE)") });
+        assert_eq!(err, RefineError::Overloaded { message: format!("{high_demand} (UNAVAILABLE)").into() });
         assert_eq!(client(&server, Some("k")).edit("你好", "改成英文", &PromptHints::default()).await.unwrap_err(), err);
 
         let gone = "This model models/gemini-2.5-flash is no longer available to new users.";
         let server = MockServer::start().await;
         mount(&server, ResponseTemplate::new(404).set_body_json(json!([{ "error": { "code": 404, "message": gone, "status": "NOT_FOUND" } }]))).await;
-        assert_eq!(client(&server, Some("k")).refine("x", None).await.unwrap_err(), RefineError::Server { status: 404, body: format!("{gone} (NOT_FOUND)") });
+        assert_eq!(
+            client(&server, Some("k")).refine("x", None).await.unwrap_err(),
+            RefineError::Server { status: 404, body: format!("{gone} (NOT_FOUND)").into() }
+        );
     }
 
     #[tokio::test]
@@ -1544,6 +2153,28 @@ mod tests {
         assert_eq!(queued, 1);
     }
 
+    // Issue #299: the deadline includes reading the body. A stalled refusal used to become
+    // a 503 outage, allowing a long dictation to be sent to a second provider.
+    #[tokio::test]
+    async fn regression_a_stalled_body_is_a_timeout_without_another_request() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for status in ["200 OK", "503 Service Unavailable"] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let client = RefineClient::new(RefineConfig::new(url, "m").with_timeout(Duration::from_millis(300))).unwrap();
+            let partial = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0; 8192];
+                assert!(socket.read(&mut buf).await.unwrap() > 0);
+                socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 90\r\n\r\npartial").as_bytes()).await.unwrap();
+                socket // Hold the body open until the request ends.
+            };
+            let (answer, _held) = tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(client.refine("text", None), partial) }).await.unwrap();
+            assert_eq!(answer.unwrap_err(), RefineError::Timeout, "{status}");
+            assert_eq!(listener.into_std().unwrap().accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock, "no second connection");
+        }
+    }
+
     #[tokio::test]
     async fn timeout_and_network() {
         let server = MockServer::start().await;
@@ -1589,7 +2220,7 @@ mod tests {
         Mock::given(method("GET")).respond_with(ResponseTemplate::new(401)).mount(&denied).await;
         assert_eq!(
             list_models(&denied.uri(), Some("bad"), Duration::from_secs(5), &voltip_net::Network::new()).await.unwrap_err(),
-            RefineError::Unauthorized { message: String::new() }
+            RefineError::Unauthorized { message: Reason::default() }
         );
         let broken = MockServer::start().await;
         Mock::given(method("GET")).respond_with(ResponseTemplate::new(502).set_body_string("bad gateway")).mount(&broken).await;
@@ -1725,7 +2356,7 @@ mod tests {
         let native = "https://api.moonshot.cn/v1";
         let openrouter = "https://openrouter.ai/api/v1";
         let effort = |room| ChatControls { temperature: true, reasoning_effort: Some("low"), room: Some(room), ..ChatControls::default() };
-        let toggle = ChatControls { temperature: true, no_thinking: true, ..ChatControls::default() };
+        let toggle = ChatControls { temperature: true, thinking: Some(false), ..ChatControls::default() };
         let plain = ChatControls { temperature: true, ..ChatControls::default() };
         let kimi = |c: ChatControls| ChatControls { temperature: false, ..c };
         let table = [
@@ -1757,7 +2388,7 @@ mod tests {
             ("deepseek-flash", plain),
         ];
         for (model, want) in table {
-            assert_eq!(chat_controls(native, model), want, "{model}");
+            assert_eq!(chat_controls(&RefineConfig::new(native, model)), want, "{model}");
         }
         // OpenRouter: `reasoning.effort` instead, `none` where the model can stop reasoning.
         let routed = |effort, room| ChatControls { temperature: true, openrouter_effort: Some(effort), room, ..ChatControls::default() };
@@ -1771,7 +2402,7 @@ mod tests {
             ("deepseek/deepseek-v4-flash", plain),
         ];
         for (model, want) in table {
-            assert_eq!(chat_controls(openrouter, model), want, "{model}");
+            assert_eq!(chat_controls(&RefineConfig::new(openrouter, model)), want, "{model}");
         }
         assert_eq!(glm_version("glm-5v-turbo"), Some((5, 0)));
         assert_eq!(glm_version("glm-4.6v"), Some((4, 6)));
@@ -1799,12 +2430,12 @@ mod tests {
             ("grok-4.20-0309-reasoning", ChatControls { room: Some(1024), ..plain }),
         ];
         for (model, want) in table {
-            assert_eq!(chat_controls(xai, model), want, "{model}");
+            assert_eq!(chat_controls(&RefineConfig::new(xai, model)), want, "{model}");
         }
         let routed = |effort, room| ChatControls { openrouter_effort: Some(effort), room, ..plain };
         let table = [("x-ai/grok-4.3", routed("none", None)), ("x-ai/grok-4.7", routed("low", Some(1024))), ("x-ai/grok-4.20-0309-non-reasoning", plain)];
         for (model, want) in table {
-            assert_eq!(chat_controls(openrouter, model), want, "{model}");
+            assert_eq!(chat_controls(&RefineConfig::new(openrouter, model)), want, "{model}");
         }
     }
 
@@ -1844,11 +2475,11 @@ mod tests {
             ("codestral-latest", plain),
         ];
         for (model, want) in table {
-            assert_eq!(chat_controls(mistral, model), want, "{model}");
+            assert_eq!(chat_controls(&RefineConfig::new(mistral, model)), want, "{model}");
         }
         let routed = ChatControls { openrouter_effort: Some("none"), ..plain };
-        assert_eq!(chat_controls(openrouter, "mistralai/mistral-small-2603"), routed);
-        assert_eq!(chat_controls(openrouter, "mistralai/mistral-small-3.2-24b-instruct"), plain);
+        assert_eq!(chat_controls(&RefineConfig::new(openrouter, "mistralai/mistral-small-2603")), routed);
+        assert_eq!(chat_controls(&RefineConfig::new(openrouter, "mistralai/mistral-small-3.2-24b-instruct")), plain);
     }
 
     /// docs/dictation.md §3.18: a Mistral model that reasons answers with `content` as a list of
@@ -1953,7 +2584,10 @@ mod tests {
         // The shared transport still classifies HTTP failures for the edit.
         let server = MockServer::start().await;
         mount(&server, ResponseTemplate::new(401)).await;
-        assert_eq!(client(&server, Some("k")).edit("x", "y", &PromptHints::default()).await.unwrap_err(), RefineError::Unauthorized { message: String::new() });
+        assert_eq!(
+            client(&server, Some("k")).edit("x", "y", &PromptHints::default()).await.unwrap_err(),
+            RefineError::Unauthorized { message: Reason::default() }
+        );
         // Without a finish reason the answer is taken (older gateways omit it).
         let server = MockServer::start().await;
         mount(&server, ResponseTemplate::new(200).set_body_json(json!({ "choices": [{ "message": { "content": "Hello" } }] }))).await;
@@ -2021,6 +2655,18 @@ mod tests {
             ("```\nunterminated", "```\nunterminated"),
             ("```", "```"),
             ("\"\"nested\"\"", "\"nested\""),
+            // Seen in the answers of gpt-oss (the prompt evaluation): Markdown's two spaces at a line's
+            // end, a narrow no-break space before a unit and a no-break hyphen inside a command.
+            ("- one  \n- two\t\n\n- three", "- one\n- two\n\n- three"),
+            ("上限调到 4\u{202f}GB\u{a0}以内", "上限调到 4 GB 以内"),
+            ("运行 docker\u{2011}compose", "运行 docker-compose"),
+            ("fn main() {\n    run();\n}", "fn main() {\n    run();\n}"),
+            // A list the model opened and left empty goes with its colon; a list with a word in it stays.
+            ("请写三条文案，语气活泼：\n1.  \n2.  \n3.", "请写三条文案，语气活泼。"),
+            ("Write three slogans:\n\n1.\n2.", "Write three slogans."),
+            ("请写两条：\n1. 短；\n2.", "请写两条：\n1. 短；\n2."),
+            ("步骤：\n1.", "步骤：\n1."),
+            ("1.\n2.", "1.\n2."),
             ("", ""),
         ];
         for (input, want) in cases {
@@ -2041,5 +2687,203 @@ mod tests {
         headers.insert(RETRY_AFTER, HeaderValue::from_bytes(b"\xff").unwrap());
         assert_eq!(retry_after_ms(&headers), None);
         assert_eq!(truncate_chars("日本語テキスト", 3), "日本語");
+    }
+
+    /// The user message's nonce, from the tag of its first block.
+    fn question_nonce(user: &str) -> String {
+        user.strip_prefix("<question-").and_then(|rest| rest.split_once('>')).map(|(n, _)| n.to_owned()).unwrap()
+    }
+
+    /// docs/dictation.md §39.3 on the wire: the ask prompt with the app block and nothing else of the
+    /// take, the question and the selection in blocks tagged by a fresh suffix, room for an answer
+    /// rather than for a correction; the route line is not part of the text.
+    #[tokio::test]
+    async fn ask_sends_the_ask_prompt_and_the_blocks_and_reads_the_route() {
+        let server = MockServer::start().await;
+        mount(&server, answer("ANSWER\n**结论**：可以。")).await;
+        let glossary = ["Voltip".to_owned()];
+        let hints = PromptHints {
+            glossary: &glossary,
+            context: crate::PromptContext { app_name: Some("Slack"), window_title: Some("general"), instruction: Some("场景附加指令") },
+            reads_as_question: true,
+            ..PromptHints::default()
+        };
+        let asked = client(&server, Some("gsk_key")).ask(" 这段话有问题吗 ", Some("会议改到周四"), &hints).await.unwrap();
+        assert_eq!((asked.route, asked.text.as_str(), asked.truncated), (AskRoute::Answer, "**结论**：可以。", false));
+        assert_eq!(asked.model, "llama-3.3-70b-versatile-2025");
+        assert_eq!((asked.input_chars, asked.output_chars), (13, 10));
+        let body: Value = serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+        assert_eq!(body["max_tokens"], BUILTIN_OUTPUT_CAP, "an answer is longer than what was said");
+        let system = body["messages"][0]["content"].as_str().unwrap();
+        assert_eq!(system, format!("{}{}\n当前应用：Slack\n窗口标题：general", crate::ASK_SYSTEM_PROMPT, crate::ASK_CONTEXT_CLAUSE));
+        let user = body["messages"][1]["content"].as_str().unwrap();
+        let nonce = question_nonce(user);
+        assert_eq!(user, crate::ask_user_message("这段话有问题吗", Some("会议改到周四"), true, &nonce));
+        // Without a selection there is no block for it, and nothing is replaced whatever the model says.
+        let server = MockServer::start().await;
+        mount(&server, answer("REPLACE\n巴黎")).await;
+        for selection in [None, Some("  \n ")] {
+            let asked = client(&server, None).ask("法国的首都是哪里", selection, &PromptHints::default()).await.unwrap();
+            assert_eq!((asked.route, asked.text.as_str()), (AskRoute::Answer, "巴黎"));
+        }
+        let requests = server.received_requests().await.unwrap();
+        let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert!(!body["messages"][1]["content"].as_str().unwrap().contains("<selection-"), "{body}");
+    }
+
+    /// A rewrite is tidied like a voice edit's: the selection's own whitespace and line endings
+    /// survive, a quote pair the model added does not.
+    #[tokio::test]
+    async fn an_asked_rewrite_is_cleaned_like_a_voice_edit() {
+        let server = MockServer::start().await;
+        mount(&server, answer("REPLACE\n“Hello,\nworld.”")).await;
+        let asked = client(&server, None).ask("翻译成英文", Some("  你好，\r\n世界。\r\n"), &PromptHints::default()).await.unwrap();
+        assert_eq!((asked.route, asked.text.as_str()), (AskRoute::Replace, "  Hello,\r\nworld.\r\n"));
+    }
+
+    /// A rewrite cut off at the limit would replace the selection by its first half: refused. An
+    /// answer cut off is shown as far as it goes, and says so; both interfaces.
+    #[tokio::test]
+    async fn a_cut_off_rewrite_is_refused_and_a_cut_off_answer_is_marked() {
+        let cut_off = |content: &str| json!({ "choices": [{ "message": { "content": content }, "finish_reason": "length" }] });
+        for (content, expected) in [
+            ("REPLACE\nDear colleagues, the meet", Err(RefineError::Truncated)),
+            ("ANSWER\n第一点，", Ok(("第一点，".to_owned(), true))),
+            ("第一点，", Ok(("第一点，".to_owned(), true))),
+            ("ANSWER\n", Err(RefineError::Truncated)),
+            ("", Err(RefineError::Truncated)),
+        ] {
+            let server = MockServer::start().await;
+            mount(&server, ResponseTemplate::new(200).set_body_json(cut_off(content))).await;
+            let asked = client(&server, None).ask("怎么说", Some("会议改到周四"), &PromptHints::default()).await;
+            assert_eq!(asked.map(|a| (a.text, a.truncated)), expected, "{content:?}");
+            let server = MockServer::start().await;
+            Mock::given(method("POST")).and(path("/v1/responses")).respond_with(responses_answer("incomplete", content)).mount(&server).await;
+            let asked = responses_client(&server, None).ask("怎么说", Some("会议改到周四"), &PromptHints::default()).await;
+            assert_eq!(asked.map(|a| (a.text, a.truncated)), expected, "Responses {content:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn ask_refuses_empty_answers_and_a_blank_question() {
+        let server = MockServer::start().await;
+        for content in ["", "ANSWER\n", "REPLACE\n \n"] {
+            server.reset().await;
+            mount(&server, answer(content)).await;
+            assert_eq!(client(&server, None).ask("问", Some("文字"), &PromptHints::default()).await.unwrap_err(), RefineError::EmptyAnswer, "{content:?}");
+        }
+        server.reset().await;
+        assert_eq!(client(&server, None).ask("  ", Some("文字"), &PromptHints::default()).await.unwrap_err(), RefineError::EmptyAnswer);
+        assert!(server.received_requests().await.unwrap().is_empty(), "a blank question is refused locally");
+    }
+
+    /// A personal service gets 2048 tokens for an answer and more for a long selection, under its
+    /// ceiling; the limit set by hand wins; the built-in service keeps its own.
+    #[test]
+    fn an_answer_has_its_own_budget() {
+        let personal = RefineConfig::new("https://service.test", "model").with_output_cap(USER_OUTPUT_CAP).with_personal_budgets();
+        assert_eq!(ask_budget(&personal, 0), 2048);
+        assert_eq!(ask_budget(&personal, 500), 2048);
+        assert_eq!(ask_budget(&personal, 1_500), 3_512);
+        assert_eq!(ask_budget(&personal, 8_000), USER_OUTPUT_CAP);
+        let manual = personal.with_chat_options(ChatThinking::Auto, Some(700));
+        assert_eq!(chat_payload(&manual, "s", "u", ask_budget(&manual, 0)).max_tokens, 700);
+        let builtin = RefineConfig::new("https://service.test", "model");
+        assert_eq!((ask_budget(&builtin, 0), ask_budget(&builtin, 8_000)), (BUILTIN_OUTPUT_CAP, BUILTIN_OUTPUT_CAP));
+    }
+
+    #[tokio::test]
+    async fn a_metered_question_names_its_purpose() {
+        let server = MockServer::start().await;
+        mount(&server, answer("ANSWER\n好。")).await;
+        let reports = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let metered = RefineClient::new(RefineConfig::new(server.uri(), "m").with_metering(Some(metering(&reports)))).unwrap();
+        metered.ask("问", None, &PromptHints::default()).await.unwrap();
+        assert_eq!(server.received_requests().await.unwrap()[0].headers.get(PURPOSE_HEADER).unwrap(), "ask");
+    }
+
+    /// docs/dictation.md §39.11 on the wire: the translation prompt with the app block, the text in a
+    /// block of its own; the language line is not part of the translation, which keeps the text's
+    /// surroundings and line endings.
+    #[tokio::test]
+    async fn translate_sends_the_text_in_its_block_and_reads_the_language() {
+        let server = MockServer::start().await;
+        mount(&server, answer("zh\n“把\u{a0}CI\u{a0}测试修好，\n再用 docker\u{2011}compose 发布。”")).await;
+        let context = PromptContext { app_name: Some("Slack"), window_title: Some("general"), instruction: Some("场景附加指令") };
+        let either = TranslateInto::OtherThan { target: "en", other: "zh" };
+        let translated = client(&server, Some("gsk_key")).translate("  Fix the test,\r\nthen ship.\r\n", either, &context).await.unwrap();
+        assert_eq!(translated.text, "  把 CI 测试修好，\r\n再用 docker-compose 发布。\r\n");
+        assert_eq!((translated.language.as_deref(), translated.truncated), (Some("zh"), false));
+        assert_eq!(translated.model, "llama-3.3-70b-versatile-2025");
+        assert_eq!((translated.input_chars, translated.output_chars), (25, translated.text.chars().count()));
+        let body: Value = serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+        assert_eq!(body["max_tokens"], edit_token_budget(25));
+        let system = body["messages"][0]["content"].as_str().unwrap();
+        assert_eq!(system, format!("{}{}\n当前应用：Slack\n窗口标题：general", crate::TRANSLATE_SYSTEM_PROMPT, crate::TRANSLATE_CONTEXT_CLAUSE));
+        let user = body["messages"][1]["content"].as_str().unwrap();
+        let nonce = user.strip_prefix("<text-").and_then(|rest| rest.split_once('>')).map(|(n, _)| n.to_owned()).unwrap();
+        assert_eq!(nonce.len(), 16);
+        assert_eq!(user, translate_user_message("Fix the test,\r\nthen ship.", either, &nonce).unwrap());
+        // Into one language there is no line to read: a first line that looks like one is the text's.
+        let server = MockServer::start().await;
+        mount(&server, answer("en\nzh")).await;
+        let translated = client(&server, None).translate("英\n中", TranslateInto::Language("en"), &PromptContext::default()).await.unwrap();
+        assert_eq!((translated.text.as_str(), translated.language), ("en\nzh", None));
+    }
+
+    /// A translation is shown before it takes the text's place, so one cut off at the limit comes back
+    /// as far as it goes and says so; both interfaces.
+    #[tokio::test]
+    async fn a_cut_off_translation_is_marked_and_an_empty_one_refused() {
+        let into = TranslateInto::OtherThan { target: "en", other: "zh" };
+        for (reason, status, content, expected) in [
+            ("length", "incomplete", "en\nThe meeting", Ok(("The meeting".to_owned(), true))),
+            ("length", "incomplete", "en\n", Err(RefineError::Truncated)),
+            ("length", "incomplete", "", Err(RefineError::Truncated)),
+            ("stop", "completed", "en\n \n", Err(RefineError::EmptyAnswer)),
+            ("stop", "completed", "", Err(RefineError::EmptyAnswer)),
+            ("stop", "completed", "en\nThe meeting is over.", Ok(("The meeting is over.".to_owned(), false))),
+        ] {
+            let server = MockServer::start().await;
+            let chat = json!({ "choices": [{ "message": { "content": content }, "finish_reason": reason }] });
+            mount(&server, ResponseTemplate::new(200).set_body_json(chat)).await;
+            Mock::given(method("POST")).and(path("/v1/responses")).respond_with(responses_answer(status, content)).mount(&server).await;
+            for client in [client(&server, None), responses_client(&server, None)] {
+                let translated = client.translate("会议结束了。", into, &PromptContext::default()).await;
+                assert_eq!(translated.map(|t| (t.text, t.truncated)), expected, "{reason} {content:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn translate_refuses_a_blank_text_and_no_language_without_a_request() {
+        let server = MockServer::start().await;
+        let client = client(&server, None);
+        let blank = client.translate(" \n ", TranslateInto::Language("en"), &PromptContext::default()).await;
+        assert_eq!(blank.unwrap_err(), RefineError::EmptyAnswer);
+        let nowhere = client.translate("好", TranslateInto::Language("不是语言"), &PromptContext::default()).await;
+        assert!(matches!(nowhere, Err(RefineError::InvalidConfig(_))));
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    /// The block's tags, echoed around the translation or around the language line, are not text.
+    #[test]
+    fn an_echoed_block_is_not_part_of_the_translation() {
+        let nonce = "0123456789abcdef";
+        let echoed = format!("<text-{nonce}>\nGood night.\n</text-{nonce}>\n");
+        assert_eq!(unwrap_block(&echoed, "text", nonce).trim(), "Good night.");
+        assert_eq!(unwrap_block(&echoed, "text", "ffffffffffffffff"), echoed, "the text's own tag stays");
+        assert_eq!(unwrap_block("Good night.", "text", nonce), "Good night.");
+    }
+
+    /// The built-in service counts a translation with the clean-up.
+    #[tokio::test]
+    async fn a_metered_translation_is_counted_as_a_clean_up() {
+        let server = MockServer::start().await;
+        mount(&server, answer("Good night.")).await;
+        let reports = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let metered = RefineClient::new(RefineConfig::new(server.uri(), "m").with_metering(Some(metering(&reports)))).unwrap();
+        metered.translate("晚安", TranslateInto::Language("en"), &PromptContext::default()).await.unwrap();
+        assert_eq!(server.received_requests().await.unwrap()[0].headers.get(PURPOSE_HEADER).unwrap(), "refine");
     }
 }

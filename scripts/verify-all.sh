@@ -50,8 +50,8 @@ gate rust rust-fmt        cargo fmt --all -- --check
 gate rust rust-features   ./scripts/check-rust-features.sh
 gate rust rust-clippy     cargo clippy --workspace --all-targets --features "$RUST_FEATURES" -- -D warnings
 gate rust device-event-filter ./scripts/check-no-device-event-filter.sh
-gate rust cross-check-darwin  cargo check -p voltip-platform -p voltip-inject -p voltip-hooks -p voltip-focus -p voltip-overlay --target aarch64-apple-darwin
-gate rust cross-check-windows cargo check -p voltip-platform -p voltip-inject -p voltip-hooks -p voltip-focus -p voltip-overlay --target x86_64-pc-windows-msvc
+gate rust cross-check-darwin  cargo check -p voltip-platform -p voltip-inject -p voltip-hooks -p voltip-focus -p voltip-overlay -p voltip-apps --target aarch64-apple-darwin
+gate rust cross-check-windows cargo check -p voltip-platform -p voltip-inject -p voltip-hooks -p voltip-focus -p voltip-overlay -p voltip-apps --target x86_64-pc-windows-msvc
 # The test suite runs once, instrumented, with the same features as clippy: coverage-gate is the
 # test gate (the workspace has no doctests, which it would skip).
 gate rust rust-coverage   make coverage-gate
@@ -60,6 +60,7 @@ gate rust cargo-deny      cargo deny check bans licenses sources
 gate rust ipc-e2e         make e2e-ipc
 # The build key's build-time contract with a throwaway key (docs/pairing.md 「设备票据」).
 gate rust build-key       ./scripts/check-build-key.sh
+gate web locale-catalog  pnpm locales:check
 gate web web-lint        pnpm -r run lint
 gate web web-typecheck   pnpm -r run typecheck
 gate web web-format      pnpm -r run format:check

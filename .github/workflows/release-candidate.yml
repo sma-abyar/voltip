@@ -368,6 +368,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
+      # cargo-xwin 0.20.2 cannot read the header paths in the latest 26100 manifest.
+      XWIN_SDK_VERSION: "10.0.22621"
       # Compile-time defaults baked into the shell (docs/dictation.md §3); the two tokens are the
       # revocable app tokens, never provider keys (the build script scans the exe and refuses).
       VOLTIP_RELAY_URL: ${{ secrets.VOLTIP_RELAY_URL }}
@@ -457,13 +459,13 @@ jobs:
           rustc --version && cargo --version
 
       - name: cargo-xwin (prebuilt, pinned)
-        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-xwin@${{ env.CARGO_XWIN_VERSION }}
 
       # THIRD-PARTY-NOTICES.txt (scripts/release/third-party-notices.py) for the package.
       - name: cargo-about (prebuilt, pinned)
-        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-about@${{ env.CARGO_ABOUT_VERSION }}
 
@@ -488,13 +490,13 @@ jobs:
         run: .github/scripts/forget-sherpa-onnx-build.sh
 
       # The MSVC CRT + SDK cargo-xwin unpacks (~1 GB from download.visualstudio.microsoft.com) is
-      # fetched once per cargo-xwin version and restored afterwards; the download itself is
+      # fetched once per cargo-xwin and SDK version and restored afterwards; the download itself is
       # retried because that host resets connections under load (seen 2026-09-25).
       - name: Cache the xwin MSVC CRT and SDK
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/cargo-xwin/xwin
-          key: xwin-crt-sdk-${{ runner.os }}-cargo-xwin-${{ env.CARGO_XWIN_VERSION }}
+          key: xwin-crt-sdk-${{ runner.os }}-cargo-xwin-${{ env.CARGO_XWIN_VERSION }}-${{ env.XWIN_SDK_VERSION }}
 
       - name: Fetch the xwin MSVC CRT and SDK (retried)
         shell: bash
@@ -516,7 +518,7 @@ jobs:
           package_json_file: package.json
 
       - name: Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_MAJOR }}
           cache: pnpm
@@ -685,7 +687,7 @@ jobs:
         run: .release-tooling/.github/scripts/install-cargo-tauri.sh
 
       - name: cargo-about (prebuilt, pinned)
-        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-about@${{ env.CARGO_ABOUT_VERSION }}
 
@@ -709,7 +711,7 @@ jobs:
           package_json_file: package.json
 
       - name: Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_MAJOR }}
           cache: pnpm
@@ -994,7 +996,7 @@ jobs:
           package_json_file: package.json
 
       - name: Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_MAJOR }}
           cache: pnpm
@@ -1203,7 +1205,7 @@ jobs:
         run: .release-tooling/.github/scripts/install-cargo-ndk.sh
 
       - name: cargo-about (prebuilt, pinned)
-        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-about@${{ env.CARGO_ABOUT_VERSION }}
 
@@ -1221,7 +1223,7 @@ jobs:
           package_json_file: package.json
 
       - name: Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_MAJOR }}
           cache: pnpm

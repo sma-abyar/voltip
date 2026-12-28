@@ -22,7 +22,7 @@
 //! model's `max_piece` is cut where it pauses ([`crate::segmenter::pieces`]), recognised piece by
 //! piece on one instance and put together like a long take's segments. A take that is cancelled
 //! sets its [`Abort`] and starts no further piece; the piece in progress runs to its end
-//! (transcribe.cpp 0.4.1 looks at a cancel only before a Qwen3-ASR run, sherpa-onnx not at all), on
+//! (transcribe.cpp 0.6.0 looks at a cancel only before a Qwen3-ASR run, sherpa-onnx not at all), on
 //! the one transcribe.cpp instance or, for sherpa-onnx, on an instance of its own while the next
 //! take uses a second one, or loads the model or language it needs beside it.
 
@@ -41,6 +41,7 @@ use voltip_core::dictation::{AsrNote, DictationError, StreamingSession, Streamin
 use crate::catalogue::{CATALOGUE, Engine, ModelEntry};
 use crate::compute::{Compute, LocalDevice};
 use crate::gguf::GgufLoader;
+use crate::logged::without_dir;
 use crate::model::Model;
 use crate::pool::{GpuHealth, Grant, Key, LOCK_WAIT, Lease, Pool, cap};
 use crate::root::ModelsRoot;
@@ -375,14 +376,14 @@ impl LocalTranscriber {
             .spawn(move || {
                 let superseded = || me.shared.warm_ups.load(Ordering::SeqCst) != ticket;
                 if !me.shared.pool.reserve_load(&key, superseded) {
-                    tracing::debug!(model = %entry.id, "local model warm-up not needed or superseded");
+                    tracing::debug!(model = entry.id, "local model warm-up not needed or superseded");
                     return;
                 }
                 match load(me.loader.as_ref(), &entry, &dir, &key) {
                     Ok(recognizer) => me.shared.pool.stock(key, recognizer),
                     Err(e) => {
                         me.shared.pool.load_failed(&key);
-                        tracing::warn!(model = %entry.id, error = %e, "local model warm-up failed; the next take loads it again");
+                        tracing::warn!(model = entry.id, error = %without_dir(&e, &dir), "local model warm-up failed; the next take loads it again");
                     }
                 }
             })
@@ -553,7 +554,10 @@ impl Job {
                 Ok(recognizer) => Ok(Lease::new(pool.clone(), pool.loaded(key.clone(), recognizer))),
                 Err(e) => {
                     pool.load_failed(key);
-                    Err(Failed { error: RecognizeError::new(LocalFailure::Model, e), on_gpu: false })
+                    let error = RecognizeError::new(LocalFailure::Model, e);
+                    let words = without_dir(&error.message, &self.dir);
+                    tracing::warn!(model = self.entry.id, compute = ?key.compute, kind = error.kind.as_str(), error = %words, "the local model did not load");
+                    Err(Failed { error, on_gpu: false })
                 }
             },
             None => {
@@ -1321,7 +1325,7 @@ mod tests {
 
     /// Regression (R04, 2026-10-30): a take cancelled while transcribe.cpp ran kept the one
     /// recogniser until its whole inference ended, and the next take waited behind it.
-    /// transcribe.cpp (0.2.3 and 0.4.1) looks at a cancel only before a Qwen3-ASR run, so the run
+    /// transcribe.cpp looks at a cancel only before a Qwen3-ASR run, so the run
     /// in progress still ends as it would have; but a take is recognised in pieces of at most
     /// `max_piece`, and a cancelled one starts no further piece. The next take gets the same
     /// instance as soon as the piece in progress is done, not after the rest of the cancelled take.

@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::dictation::{ClipboardCode, InjectNote, InsertCheck, OutputMode, Segment, TakeKind, Via};
+use crate::dictation::{ClipboardCode, InjectNote, InsertCheck, MAX_EDIT_SELECTION_CHARS, OutputMode, Segment, TakeKind, Via};
 use crate::presets::PresetRef;
 use crate::scenes::{AppRef, SceneRef};
 use crate::vocabulary::VocabularyHits;
@@ -71,6 +71,8 @@ pub enum Outcome {
         /// Why.
         reason: String,
     },
+    /// A question's answer, shown and not written anywhere (docs/dictation.md §39.3).
+    Answered,
 }
 
 impl Outcome {
@@ -86,8 +88,8 @@ impl Outcome {
 pub struct EditRecord {
     /// The instruction as sent to the LLM (after the dictionary corrections).
     pub instruction: String,
-    /// The selection it rewrote (at most `MAX_EDIT_SELECTION_CHARS` characters: a longer one is
-    /// refused before the request).
+    /// The original selection. Empty in a backup or phone mirror when the original exceeded
+    /// [`MAX_EDIT_SELECTION_CHARS`]. A voice edit cannot start from an empty selection.
     pub selection: String,
 }
 
@@ -181,6 +183,12 @@ pub struct HistoryEntry {
     /// absent when the text was not cleaned up, and in entries written before presets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<PresetRef>,
+    /// The language the clean-up was asked to write the text in (输出语言, docs/dictation.md §21.7);
+    /// absent when it kept the speaker's language, when the text was not cleaned up, and in entries
+    /// written before it. Such a text is a translation: its differences from `raw_text` teach the
+    /// dictionary nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_language: Option<String>,
     /// A phone's take or text rather than this device's own (docs/dictation.md §20.6); absent for
     /// the device's own takes and in entries written before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -210,6 +218,18 @@ pub struct HistoryEntry {
     /// wrote the text, and in entries written before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glossary_sent: Option<bool>,
+}
+
+impl HistoryEntry {
+    /// On the outgoing copy only: keep the instruction and result, but leave large selections
+    /// on this computer. An empty string also works for readers that require the field (§19.5).
+    pub(crate) fn omit_long_edit_selection(&mut self) {
+        if let Some(edit) = &mut self.edit
+            && edit.selection.chars().nth(MAX_EDIT_SELECTION_CHARS).is_some()
+        {
+            edit.selection = String::new();
+        }
+    }
 }
 
 /// The file an imported entry came from (docs/dictation.md §31): its name, never where it is.

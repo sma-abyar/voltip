@@ -15,13 +15,9 @@ import {
   modelDescription as sharedModelDescription,
   previewSourceName,
   zhT,
+  localeFormat,
 } from "@voltip/shared";
 import type { BadgeTone } from "@voltip/ui";
-
-/** The two views of the 语音模型 group: the providers (with the local models) and the options
- *  that apply whatever the provider. The LLM providers are their own group, AI 模型. */
-export type SpeechTab = "asr" | "options";
-export const SPEECH_TABS: readonly SpeechTab[] = ["asr", "options"];
 
 export {
   LANGUAGE_CODES,
@@ -86,7 +82,7 @@ export function modelFailureText(
   t: TFunction = zhT.t,
   locale: Locale = DEFAULT_LOCALE,
 ): string {
-  const files = (names: readonly string[]) => names.join(locale === "zh-CN" ? "、" : ", ");
+  const files = (names: readonly string[]) => names.join(localeFormat(locale).separator);
   switch (state.package?.kind) {
     case undefined:
       return state.message;
@@ -172,6 +168,15 @@ export function offlineModelsByTier(models: readonly ModelState[]): ModelState[]
 /** Every live-preview-only model (`streaming`, not `offline`), in the library's order. */
 export function streamingModels(models: readonly ModelState[]): ModelState[] {
   return models.filter((m) => isStreamingModel(m) && !isRecognitionModel(m));
+}
+
+/** Where a model of the library is listed: the one in use, the ones on this computer, the rest. */
+export type LibraryGroup = "inUse" | "downloaded" | "available";
+export const LIBRARY_GROUPS: readonly LibraryGroup[] = ["inUse", "downloaded", "available"];
+
+export function libraryGroup(model: Pick<ModelState, "active" | "state">): LibraryGroup {
+  if (model.state.kind !== "installed") return "available";
+  return model.active ? "inUse" : "downloaded";
 }
 
 /** The live-preview model (`capabilities: ["streaming"]`); `undefined` on a core without one. */
