@@ -4562,6 +4562,9 @@ export const en: Messages = {
       about: {
         version: "Version",
         versionHelp: "The Voltip version running now.",
+        basedOn: "Based on Voltip {tag} + {count} commits · {sha}",
+        basedOnTag: "Based on Voltip {tag} · {sha}",
+        buildCommit: "Build commit {sha}",
         licence: "License",
         licenceHelp:
           "Voltip is open source under this license; THIRD-PARTY-NOTICES.txt in the installed package lists the third-party components it includes and their licenses.",

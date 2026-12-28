@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "upstream": {
+    "repository": "sunerpy/voltip",
+    "baseTag": "v0.3.3",
+    "commitsSinceTag": 20,
+    "commit": "6c143c3f878586d534f0f9451f50b4087fbae1ff"
+  }
+}

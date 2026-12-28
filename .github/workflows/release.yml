@@ -65,6 +65,8 @@ env:
 jobs:
   trust:
     name: Validate controller identity
+    # The fork publishes only through its manual fork-build workflow.
+    if: github.repository_owner == 'sunerpy'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

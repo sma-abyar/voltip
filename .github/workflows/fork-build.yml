@@ -32,6 +32,11 @@ on:
         required: false
         type: string
         default: ""
+      publish:
+        description: "Publish a GitHub Release sma-v<version> (only with target=all, every platform green, resolved commit on this fork's main)"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: fork-build-${{ github.ref }}-${{ inputs.target }}
@@ -56,8 +61,39 @@ env:
   VOLTIP_ALLOW_NO_BUILTIN_ENGINES: "1"
 
 jobs:
+  resolve:
+    name: resolve ref, SHA and fork version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Checkout the requested ref once
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve SHA, verify the recorded upstream commit is an ancestor, read the fork version
+        id: resolve
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          upstream=$(python3 -c 'import json; print(json.load(open("fork/release.json"))["upstream"]["commit"])')
+          version=$(python3 -c 'import json; print(json.load(open("fork/release.json"))["version"])')
+          git merge-base --is-ancestor "$upstream" "$sha"
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "tag=sma-v$version" >>"$GITHUB_OUTPUT"
+
   windows-x64:
     name: windows-x64 · cross-build (cargo-xwin)
+    needs: resolve
     if: inputs.target == 'windows-x64' || inputs.target == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -65,17 +101,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
 
       - name: Record the source commit
         id: source
+        env:
+          RESOLVED_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)
+          test "$sha" = "$RESOLVED_SHA"
           echo "sha=$sha" >>"$GITHUB_OUTPUT"
           echo "short=${sha:0:7}" >>"$GITHUB_OUTPUT"
           echo "location=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${sha}" >>"$GITHUB_OUTPUT"
+
+      - name: Stamp the fork version (fork/release.json)
+        run: fork/apply-version.sh .
 
       - name: Free disk space (only when short)
         run: .github/scripts/free-disk-space.sh 40
@@ -203,6 +245,7 @@ jobs:
           retention-days: 7
 
   linux-x64:
+    needs: resolve
     name: linux-x64 · bundle (deb, rpm, AppImage)
     if: inputs.target == 'linux-x64' || inputs.target == 'all'
     runs-on: ubuntu-22.04
@@ -211,17 +254,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
 
       - name: Record the source commit
         id: source
+        env:
+          RESOLVED_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)
+          test "$sha" = "$RESOLVED_SHA"
           echo "sha=$sha" >>"$GITHUB_OUTPUT"
           echo "short=${sha:0:7}" >>"$GITHUB_OUTPUT"
           echo "location=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${sha}" >>"$GITHUB_OUTPUT"
+
+      - name: Stamp the fork version (fork/release.json)
+        run: fork/apply-version.sh .
 
       - name: Free disk space (only when short)
         run: .github/scripts/free-disk-space.sh 40
@@ -323,6 +372,7 @@ jobs:
           retention-days: 7
 
   macos-arm64:
+    needs: resolve
     name: macos-arm64 · Apple Silicon (ad-hoc dmg + app)
     if: inputs.target == 'macos-arm64' || inputs.target == 'all'
     runs-on: macos-15
@@ -335,17 +385,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
 
       - name: Record the source commit
         id: source
+        env:
+          RESOLVED_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)
+          test "$sha" = "$RESOLVED_SHA"
           echo "sha=$sha" >>"$GITHUB_OUTPUT"
           echo "short=${sha:0:7}" >>"$GITHUB_OUTPUT"
           echo "location=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${sha}" >>"$GITHUB_OUTPUT"
+
+      - name: Stamp the fork version (fork/release.json)
+        run: fork/apply-version.sh .
 
       - name: Rust toolchain (rust-toolchain.toml) + Apple Silicon target
         run: |
@@ -450,14 +506,32 @@ jobs:
 
   publish-release:
     name: publish · GitHub Release assets
-    needs: [windows-x64, linux-x64, macos-arm64]
-    # Runs only when at least one selected build succeeded and none failed/cancelled.
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && contains(needs.*.result, 'success') }}
+    needs: [resolve, windows-x64, linux-x64, macos-arm64]
+    # A stable fork release is an explicit choice: publish on, target all, every platform green.
+    if: ${{ inputs.publish && inputs.target == 'all' && needs.resolve.result == 'success' && needs.windows-x64.result == 'success' && needs.linux-x64.result == 'success' && needs.macos-arm64.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
+      - name: Checkout the resolved source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+
+      - name: Require the resolved commit on this fork's main branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESOLVED_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${RESOLVED_SHA}...main" --jq .status)
+          case "$status" in
+            ahead|identical) ;;
+            *) echo "::error::resolved commit $RESOLVED_SHA is not on this fork's main branch (compare status: $status)"; exit 1 ;;
+          esac
+
       - name: Download built artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -477,6 +551,10 @@ jobs:
               base=$(basename "$f")
               case "$base" in
                 *-setup.exe|*-portable.zip|*.deb|*.rpm|*.AppImage|*.dmg|*.app.zip|*_source.zip|THIRD-PARTY-NOTICES.txt)
+                  if [ -e "release-assets/$base" ] && ! cmp -s "$f" "release-assets/$base"; then
+                    echo "::error::asset name collision with different content: $base"
+                    exit 1
+                  fi
                   cp -f "$f" "release-assets/$base" ;;
               esac
             done
@@ -488,16 +566,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RESOLVED_SHA: ${{ needs.resolve.outputs.sha }}
+          FORK_TAG: ${{ needs.resolve.outputs.tag }}
+          FORK_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
-          short=${GITHUB_SHA::7}
-          tag="fork-build-${short}"
-          title="Voltip fork build ${short}"
-          notes=$(printf 'Automated fork build from `%s` (%s).\n\n- Windows x64: portable zip and NSIS installer\n- Linux x64: .deb, .rpm and AppImage\n- macOS Apple Silicon (arm64): .dmg and .app.zip\n\nThe packages are engine-less and unsigned/ad-hoc; local speech models including TinyASR work offline and models are not bundled. SHA256SUMS.txt lists every asset.\n\nSource: %s/%s/tree/%s' \
-            "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA")
+          tag="$FORK_TAG"
+          title="Voltip SMA $FORK_VERSION"
+          notes=$(printf 'Voltip SMA %s, fork build of `%s`.\n\n- Windows x64: portable zip and NSIS installer\n- Linux x64: .deb, .rpm and AppImage\n- macOS Apple Silicon (arm64): .dmg and .app.zip\n\nThe packages are engine-less and unsigned/ad-hoc; local speech models including TinyASR work offline and models are not bundled. SHA256SUMS.txt lists every asset.\n\nSource: %s/%s/tree/%s' \
+            "$FORK_VERSION" "$RESOLVED_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$RESOLVED_SHA")
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "$title" --notes "$notes"
-          else
-            gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes "$notes"
+            echo "::error::release $tag already exists; bump the version in fork/release.json first"
+            exit 1
           fi
-          gh release upload "$tag" release-assets/* --clobber
+          gh release create "$tag" --target "$RESOLVED_SHA" --title "$title" --notes "$notes"
+          gh release upload "$tag" release-assets/*

@@ -1,4 +1,10 @@
-import { type ModelState, formatDateTime, isRecognitionModel, localModelPatch, modelDisplayName } from "@voltip/shared";
+import {
+  type ModelState,
+  formatDateTime,
+  isRecognitionModel,
+  localModelPatch,
+  modelDisplayName,
+} from "@voltip/shared";
 import {
   Badge,
   Button,

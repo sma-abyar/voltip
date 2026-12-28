@@ -4564,6 +4564,9 @@ export const zhCN = {
       about: {
         version: "版本",
         versionHelp: "当前运行的 Voltip 版本。",
+        basedOn: "基于 Voltip {tag} + {count} 个提交 · {sha}",
+        basedOnTag: "基于 Voltip {tag} · {sha}",
+        buildCommit: "构建提交 {sha}",
         licence: "许可证",
         licenceHelp:
           "Voltip 以这个许可证开源发布；安装包里的 THIRD-PARTY-NOTICES.txt 列出它包含的第三方组件及其许可证。",

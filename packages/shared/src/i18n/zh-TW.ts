@@ -4499,6 +4499,9 @@ export const zhTW: Messages = {
       about: {
         version: "版本",
         versionHelp: "目前執行的 Voltip 版本。",
+        basedOn: "基於 Voltip {tag} + {count} 個提交 · {sha}",
+        basedOnTag: "基於 Voltip {tag} · {sha}",
+        buildCommit: "建置提交 {sha}",
         licence: "授權條款",
         licenceHelp:
           "Voltip 以這個授權條款開源發佈；安裝套件裡的 THIRD-PARTY-NOTICES.txt 列出它包含的第三方元件及其授權條款。",

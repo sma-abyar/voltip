@@ -31,6 +31,26 @@ export function AboutPane() {
     openProjectLink(backend, shell, link);
   };
   const sources = [...new Set(state.models.map(modelSource).filter((r) => r.length > 0))];
+  // Fork builds stamp these at build time (fork/apply-version.sh); an ordinary build shows
+  // neither line.
+  const forkTag = import.meta.env.VITE_VOLTIP_FORK_BASE_TAG;
+  const forkSha = import.meta.env.VITE_VOLTIP_FORK_UPSTREAM_SHA8;
+  const forkCount = Number(import.meta.env.VITE_VOLTIP_FORK_UPSTREAM_COUNT);
+  const forkBaseline =
+    forkTag !== undefined && forkSha !== undefined
+      ? forkCount > 0
+        ? t("settings.brief.about.basedOn", {
+            tag: forkTag,
+            count: String(forkCount),
+            sha: forkSha,
+          })
+        : t("settings.brief.about.basedOnTag", { tag: forkTag, sha: forkSha })
+      : undefined;
+  const forkBuildSha = import.meta.env.VITE_VOLTIP_FORK_BUILD_SHA8;
+  const forkBuild =
+    forkBuildSha !== undefined
+      ? t("settings.brief.about.buildCommit", { sha: forkBuildSha })
+      : undefined;
   return (
     <SettingsPane data-testid="about-pane">
       <SettingsSection title={t("settings.versionGroup")}>
@@ -45,6 +65,12 @@ export function AboutPane() {
               value={state.app_version.length > 0 ? state.app_version : "—"}
               size="sm"
             />
+            {forkBaseline !== undefined && (
+              <span className="block text-caption text-fg-muted">{forkBaseline}</span>
+            )}
+            {forkBuild !== undefined && (
+              <span className="block text-caption text-fg-muted">{forkBuild}</span>
+            )}
           </StatusRow>
           <StatusRow
             icon="download"
