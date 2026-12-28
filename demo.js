@@ -25,8 +25,10 @@ fetch("https://api.github.com/repos/sma-abyar/voltip/releases/latest")
   .then((release) => {
     if (!release) return;
     for (const a of document.querySelectorAll("[data-asset]")) {
-      const asset = release.assets.find((x) => x.name === a.dataset.asset || x.name.endsWith(a.dataset.asset));
-      if (asset) a.href = asset.browser_download_url;
+      const asset =
+        release.assets.find((x) => x.name === a.dataset.asset) ||
+        release.assets.find((x) => x.name.endsWith(a.dataset.asset));
+      a.href = asset ? asset.browser_download_url : release.html_url;
     }
     const link = document.getElementById("release-link");
     if (link) {
