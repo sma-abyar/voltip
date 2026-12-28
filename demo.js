@@ -20,3 +20,21 @@ replay.addEventListener("click", () => {
     }
   }, 265);
 });
+fetch("https://api.github.com/repos/sma-abyar/voltip/releases/latest")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((release) => {
+    if (!release) return;
+    for (const a of document.querySelectorAll("[data-asset]")) {
+      const asset = release.assets.find((x) => x.name === a.dataset.asset || x.name.endsWith(a.dataset.asset));
+      if (asset) a.href = asset.browser_download_url;
+    }
+    const link = document.getElementById("release-link");
+    if (link) {
+      const icon = link.querySelector("svg");
+      const version = (release.assets[0]?.name.match(/_(\d+\.\d+\.\d+)_/) || [])[1];
+      link.href = release.html_url;
+      link.textContent = (version ? version + " · " : "") + release.tag_name;
+      if (icon) link.append(" ", icon);
+    }
+  })
+  .catch(() => {});

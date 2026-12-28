@@ -36,7 +36,7 @@ h1{font-size:clamp(40px,5.1vw,76px);line-height:1.43;font-weight:850;padding:0 4
 .meter em{width:3px;height:var(--h);background:white;border-radius:2px}
 .playing em{animation:voice .6s var(--d) infinite alternate}
 @keyframes voice{to{transform:scaleY(.28)}}
-section{display:grid;grid-template-columns:34% 1fr;gap:6%;padding:75px 0;border-bottom:1px solid var(--line)}
+section{display:grid;grid-template-columns:34% 1fr;gap:6%;padding:56px 0;border-bottom:1px solid var(--line)}
 h2{font-size:clamp(28px,3vw,40px);font-weight:800;line-height:1.4;margin-bottom:12px;text-wrap:balance}
 .row{padding:18px 0;border-bottom:1px solid var(--line);gap:10px;flex-wrap:wrap}
 .row:first-child{padding-top:0}
@@ -48,6 +48,18 @@ ol{margin:0;padding:0;padding-inline-start:25px}
 li{padding-inline-start:10px}
 li+li{margin-top:18px}
 li::marker{font-weight:bold;color:var(--violet)}
+section ul{margin:0;padding-inline-start:25px}
+section li+li{margin-top:10px}
+section p{max-width:68ch}
+section>*{min-width:0}
+.scroll{overflow-x:auto;margin-top:18px;max-width:100%}
+table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:center}
+thead th{background:#efecff}
+tbody th{text-align:start;font-weight:700}
+td[dir=ltr],tbody th[dir=ltr]{font-family:Consolas,monospace}
+tr.hl{background:#efecff}
+#local table{white-space:normal}
 kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:3px;border-radius:6px;padding:2px 6px;font-size:14px}
 footer{padding:34px 0 46px;gap:25px;flex-wrap:wrap}
 @media(max-width:800px){
@@ -59,12 +71,17 @@ nav{gap:16px;font-size:14px}
 .wave{background-size:139% auto;margin-top:30px}
 .note{width:min(86%,550px);padding:13px 20px 34px}
 .note p{font-size:20px;min-height:74px}
-section{grid-template-columns:1fr;gap:24px;padding:45px 0}
+section{grid-template-columns:1fr;gap:20px;padding:36px 0}
 .hero{padding-bottom:43px}
 .row{font-size:16px}
 }
 @media(max-width:560px){
+header{height:auto;flex-wrap:wrap;padding:15px 0;row-gap:10px}
+nav{width:100%;flex-wrap:wrap;gap:10px 18px;font-size:15px}
 nav a[dir]{display:none}
+nav a{white-space:nowrap}
+table{font-size:13px}
+th,td{padding:7px 6px}
 h1{font-size:clamp(31px,8.8vw,42px)}
 .hero>p{font-size:17px}
 .tools{font-size:14px}
