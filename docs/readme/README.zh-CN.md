@@ -2,7 +2,7 @@
 
 [Voltip](https://github.com/sunerpy/voltip) 由 **sunerpy 和项目贡献者**开发。录音、快捷键和文本输入均来自原项目。本桌面端分支接入了 [dkaraush 的 TinyASR](https://github.com/dkaraush/tinyasr)，支持从链接或本地文件添加兼容的语音模型。
 
-[原版 Voltip](https://github.com/sunerpy/voltip/releases) · [带 TinyASR 的桌面版](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82) · [语言与测试结果](https://sma-abyar.github.io/voltip/en/#benchmarks) · [English](../../README.md) · [فارسی](./README.fa.md)
+[原版 Voltip](https://github.com/sunerpy/voltip/releases) · [带 TinyASR 的桌面版](https://github.com/sma-abyar/voltip/releases/latest) · [模型与语言](https://sma-abyar.github.io/voltip/en/models/) · [基准测试](https://sma-abyar.github.io/voltip/en/benchmarks/) · [English](../../README.md) · [فارسی](./README.fa.md)
 
 识别语言取决于所选模型。除了波斯语和英语的 `en-fa`，还可以从 [TinyASR 模型库](https://github.com/dkaraush/tinyasr/tree/70ba462fabf7683f1da0252f8223a94396aca4f6/models) 选择阿拉伯语 `ar`、法语和德语 `fr-de` 等模型。在「语音模型」中添加 `.tzf` 或 `.tzf.gz` 文件，检查依赖项后安装并选用。我们没有逐一验证所有模型。下方徽章和官方安装链接属于原项目。
 
@@ -56,7 +56,7 @@ https://github.com/user-attachments/assets/e5262be3-e140-43eb-bfc1-edf38dc53fff
 
 ## 安装
 
-> 以下命令安装原版 Voltip。要使用本分支的 TinyASR 集成，请下载[分支安装包](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82)。
+> 以下命令安装原版 Voltip。要使用本分支的 TinyASR 集成，请下载[分支安装包](https://github.com/sma-abyar/voltip/releases/latest)。
 
 ### 一行命令安装
 
