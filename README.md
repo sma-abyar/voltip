@@ -2,7 +2,7 @@
 
 [Voltip](https://github.com/sunerpy/voltip) is a dictation app by **sunerpy and the Voltip contributors**. They built the recording, shortcuts and text insertion you use when you dictate. This desktop fork connects [dkaraush’s TinyASR](https://github.com/dkaraush/tinyasr) to that workflow and lets you add compatible speech models from a link or a local file.
 
-[Original Voltip releases](https://github.com/sunerpy/voltip/releases) · [Desktop builds with TinyASR](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82) · [Languages and benchmarks](https://sma-abyar.github.io/voltip/en/#benchmarks) · [فارسی](./docs/readme/README.fa.md) · [简体中文](./docs/readme/README.zh-CN.md)
+[Original Voltip releases](https://github.com/sunerpy/voltip/releases) · [Desktop builds with TinyASR](https://github.com/sma-abyar/voltip/releases/tag/sma-v1.0.0) · [Languages and benchmarks](https://sma-abyar.github.io/voltip/en/#benchmarks) · [فارسی](./docs/readme/README.fa.md) · [简体中文](./docs/readme/README.zh-CN.md)
 
 ## Choosing a speech model
 
@@ -20,7 +20,7 @@ These are examples from the model authors. We haven't tested every file in Volti
 
 ## Trying the integration
 
-1. Download the [fork build](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82) for Windows x64, Linux x64 or Apple silicon. These packages are unsigned or ad hoc signed. Compare your download with `SHA256SUMS.txt` from the same release. The source for that build is included there. The default branch may be newer.
+1. Download the [fork build](https://github.com/sma-abyar/voltip/releases/tag/sma-v1.0.0) for Windows x64, Linux x64 or Apple silicon. These packages are unsigned or ad hoc signed. Compare your download with `SHA256SUMS.txt` from the same release. The source for that build is included there. The default branch may be newer.
 2. Open **Speech models**. Install a listed model, or choose **Add a model** and paste a GitHub or Hugging Face file link or the path to a local `.tzf` or `.tzf.gz` file.
 3. Choose **Check** and review the files and terms. TinyASR uses [Silero VAD](https://github.com/snakers4/silero-vad) to detect pauses. Select the model after installation. If an import fails, check the file format and the companion VAD file.
 4. For offline use, turn off cloud polish and cloud fallbacks. Click in a text field and use the shortcut shown in Voltip. Try a sentence containing names or technical terms you often type.
@@ -135,7 +135,7 @@ https://github.com/user-attachments/assets/858ba275-ef2b-4864-ad8c-f189f354d6a9
 
 ## Install
 
-> The commands below install upstream Voltip. For this integration, use the [TinyASR fork builds](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82).
+> The commands below install upstream Voltip. For this integration, use the [TinyASR fork builds](https://github.com/sma-abyar/voltip/releases/tag/sma-v1.0.0).
 
 ### One line
 

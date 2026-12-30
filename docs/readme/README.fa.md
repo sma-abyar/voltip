@@ -2,7 +2,7 @@
 
 [ولتیپ](https://github.com/sunerpy/voltip) را **sunerpy و مشارکت‌کنندگان پروژه** ساخته‌اند. کلید میان‌بر، ضبط صدا و نوشتن متن در برنامه‌ای که باز کرده‌اید از امکانات خود ولتیپ‌اند. ما در این فورک، موتور [TinyASR](https://github.com/dkaraush/tinyasr) را به نسخهٔ دسکتاپ وصل کرده‌ایم تا بتوانید مدل دلخواهتان را از روی کامپیوتر یا با لینک به برنامه اضافه کنید.
 
-[نسخهٔ اصلی ولتیپ](https://github.com/sunerpy/voltip/releases) · [دانلود فورک با TinyASR](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82) · [جدول زبان‌ها و بنچمارک‌ها](https://sma-abyar.github.io/voltip/#benchmarks) · [English](../../README.md) · [简体中文](./README.zh-CN.md)
+[نسخهٔ اصلی ولتیپ](https://github.com/sunerpy/voltip/releases) · [دانلود فورک با TinyASR](https://github.com/sma-abyar/voltip/releases/tag/sma-v1.0.0) · [جدول زبان‌ها و بنچمارک‌ها](https://sma-abyar.github.io/voltip/#benchmarks) · [English](../../README.md) · [简体中文](./README.zh-CN.md)
 
 ## کدام مدل را انتخاب کنم؟
 
@@ -12,7 +12,7 @@
 
 ## چطور مدل را اضافه کنم؟
 
-1. [بستهٔ این فورک](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82) را برای ویندوز یا لینوکس x64 یا مک با پردازندهٔ اپل بگیرید. فایل‌ها امضای تأییدشدهٔ ناشر ندارند. هش فایل را با `SHA256SUMS.txt` همان انتشار تطبیق دهید. مدل‌ها جداگانه نصب می‌شوند.
+1. [بستهٔ این فورک](https://github.com/sma-abyar/voltip/releases/tag/sma-v1.0.0) را برای ویندوز یا لینوکس x64 یا مک با پردازندهٔ اپل بگیرید. فایل‌ها امضای تأییدشدهٔ ناشر ندارند. هش فایل را با `SHA256SUMS.txt` همان انتشار تطبیق دهید. مدل‌ها جداگانه نصب می‌شوند.
 2. در **Speech models** مدل آماده را انتخاب کنید. اگر در فهرست نیست، **Add a model** را بزنید و لینک فایل در گیت‌هاب یا هاگینگ‌فیس یا مسیر فایل محلی `.tzf` یا `.tzf.gz` را وارد کنید.
 3. **Check** را بزنید. فایل‌ها و مجوز مدل را ببینید، نصب کنید و همان مدل را برای تشخیص گفتار انتخاب کنید. اگر تشخیص مکث کار نکرد، وجود فایل سازگار Silero VAD را بررسی کنید.
 4. برای دیکتهٔ آفلاین، پردازش ابری متن و سرویس‌های جایگزین ابری را خاموش کنید. در یک ویرایشگر کلیک کنید و با میان‌بر نمایش‌داده‌شده در برنامه یک جمله بگویید.
@@ -80,7 +80,7 @@ https://github.com/user-attachments/assets/858ba275-ef2b-4864-ad8c-f189f354d6a9
 
 ## نصب
 
-> دستورهای زیر نسخهٔ اصلی را نصب می‌کنند. برای استفاده از TinyASR، [بستهٔ این فورک](https://github.com/sma-abyar/voltip/releases/tag/fork-build-2f52b82) را بگیرید.
+> دستورهای زیر نسخهٔ اصلی را نصب می‌کنند. برای استفاده از TinyASR، [بستهٔ این فورک](https://github.com/sma-abyar/voltip/releases/tag/sma-v1.0.0) را بگیرید.
 
 ### یک خط دستور
 
